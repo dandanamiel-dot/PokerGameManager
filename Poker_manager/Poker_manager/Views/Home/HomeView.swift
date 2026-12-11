@@ -195,6 +195,7 @@ struct HomeView: View {
         }
         .fullScreenCover(item: $selectedGame) { game in
             GameSessionView(session: game, modelContext: modelContext, currencySymbol: currencySymbol)
+                .id(game.persistentModelID)
         }
         .sheet(isPresented: $showSettings) {
             if let group = group {

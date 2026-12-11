@@ -65,7 +65,9 @@ struct CashOutSheet: View {
                     Text("Chip Count")
                         .foregroundStyle(AppTheme.textSecondary)
 
-                    HStack {
+                    // Symbol and amount sit together in the middle
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
                         Text(currencySymbol)
                             .foregroundStyle(AppTheme.accent)
                             .font(.title)
@@ -73,7 +75,9 @@ struct CashOutSheet: View {
                             .keyboardType(.numberPad)
                             .foregroundStyle(.white)
                             .font(.system(size: 40, weight: .bold))
-                            .multilineTextAlignment(.center)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize()
+                        Spacer(minLength: 0)
                     }
 
                     if let player = selectedPlayer, let value = amountValue {

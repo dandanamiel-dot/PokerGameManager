@@ -33,6 +33,8 @@ struct LiveGameTabView: View {
         Group {
             if let game = activeGame {
                 GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol)
+                    // A new game needs a new view model, not the last game's
+                    .id(game.persistentModelID)
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()
@@ -97,7 +99,11 @@ struct LiveGameTabView: View {
                 }
             }
             .sheet(isPresented: $showNewGameSheet) {
-                NewGameSheet(groupId: groupId)
+                NewGameSheet(
+                    groupId: groupId,
+                    currencySymbol: currencySymbol,
+                    defaultBuyIn: firebaseService.activeGroup?.groupId == groupId ? firebaseService.activeGroup?.defaultBuyIn : nil
+                )
             }
             .sheet(isPresented: $showJoin) {
                 JoinView()
