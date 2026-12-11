@@ -4,6 +4,9 @@ import SwiftData
 
 struct GroupSettingsSheet: View {
     let group: PokerGroup
+    /// Called after the group was deleted or left, once the sheet is dismissed,
+    /// so the presenter can leave the group's screens.
+    var onGroupGone: (() -> Void)? = nil
     
     @Environment(\.modelContext) private var modelContext
     let firebaseService = FirebaseService.shared
@@ -130,6 +133,7 @@ struct GroupSettingsSheet: View {
             Button("Leave", role: .destructive) {
                 firebaseService.leaveGroup(groupId: group.groupId)
                 dismiss()
+                notifyGroupGone()
             }
         } message: {
             Text("You'll need the group code to rejoin.")
@@ -141,6 +145,7 @@ struct GroupSettingsSheet: View {
                     switch result {
                     case .success:
                         dismiss()
+                        notifyGroupGone()
                     case .failure(let error):
                         errorMessage = error.localizedDescription
                     }
@@ -174,6 +179,14 @@ struct GroupSettingsSheet: View {
     
     private var currentGroup: PokerGroup {
         firebaseService.activeGroup ?? group
+    }
+    
+    private func notifyGroupGone() {
+        guard let onGroupGone else { return }
+        // Let the sheet finish closing before the presenter leaves the group.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            onGroupGone()
+        }
     }
     
     private func removeLocalPlayer(name: String) {

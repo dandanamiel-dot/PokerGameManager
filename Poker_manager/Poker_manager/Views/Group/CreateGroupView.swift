@@ -14,15 +14,18 @@ struct CreateGroupView: View {
     @State private var isCreating = false
     @State private var createdGroup: PokerGroup?
     @State private var errorMessage: String?
+    @FocusState private var focusedField: Field?
+    
+    private enum Field: Hashable {
+        case groupName, displayName, buyIn
+    }
     
     init(onGroupCreated: ((PokerGroup) -> Void)? = nil) {
         self.onGroupCreated = onGroupCreated
     }
     
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            
+        Group {
             if let group = createdGroup {
                 // Success — show group code
                 groupCreatedView(group: group)
@@ -30,6 +33,8 @@ struct CreateGroupView: View {
                 createFormView
             }
         }
+        .appSheet(title: createdGroup == nil ? "Create Group" : "Group Created",
+                  cancelTitle: createdGroup == nil ? "Cancel" : "Done")
     }
     
     // MARK: - Create Form
@@ -37,22 +42,11 @@ struct CreateGroupView: View {
     private var createFormView: some View {
         ScrollView {
             VStack(spacing: 28) {
-                // Icon
-                VStack(spacing: 12) {
-                    Image(systemName: "person.3.fill")
-                        .font(.system(size: 50))
-                        .foregroundStyle(AppTheme.accent)
-                    
-                    Text("Create a Group")
-                        .font(.title.bold())
-                        .foregroundStyle(.white)
-                    
-                    Text("Give your poker group a name\nand set preferences")
-                        .font(.subheadline)
-                        .foregroundStyle(.gray)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(.top, 40)
+                Text("Give your poker group a name\nand set preferences")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 20)
             
             // Input Fields
             VStack(spacing: 16) {
@@ -60,9 +54,12 @@ struct CreateGroupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Group Name")
                         .font(.caption)
-                        .foregroundStyle(.gray)
+                        .foregroundStyle(AppTheme.textSecondary)
                     
-                    TextField("e.g. Friday Night Poker", text: $groupName)
+                    TextField("Group Name", text: $groupName, prompt: Text("e.g. Friday Night Poker").foregroundColor(AppTheme.textSecondary))
+                        .focused($focusedField, equals: .groupName)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .displayName }
                         .foregroundStyle(.white)
                         .padding()
                         .background(Color.white.opacity(0.08))
@@ -80,9 +77,12 @@ struct CreateGroupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Your Display Name")
                         .font(.caption)
-                        .foregroundStyle(.gray)
+                        .foregroundStyle(AppTheme.textSecondary)
                     
-                    TextField("e.g. Dana", text: $displayName)
+                    TextField("Your Display Name", text: $displayName, prompt: Text("e.g. Dana").foregroundColor(AppTheme.textSecondary))
+                        .focused($focusedField, equals: .displayName)
+                        .submitLabel(.done)
+                        .onSubmit { focusedField = nil }
                         .foregroundStyle(.white)
                         .padding()
                         .background(Color.white.opacity(0.08))
@@ -100,7 +100,7 @@ struct CreateGroupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Currency")
                         .font(.caption)
-                        .foregroundStyle(.gray)
+                        .foregroundStyle(AppTheme.textSecondary)
                     
                     HStack(spacing: 10) {
                         ForEach(CurrencyOption.allCases) { option in
@@ -135,15 +135,16 @@ struct CreateGroupView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Default Buy-In (optional)")
                         .font(.caption)
-                        .foregroundStyle(.gray)
+                        .foregroundStyle(AppTheme.textSecondary)
                     
                     HStack {
                         Text(selectedCurrency.symbol)
                             .foregroundStyle(AppTheme.accent)
                             .fontWeight(.bold)
                         
-                        TextField("e.g. 50", text: $defaultBuyInText)
+                        TextField("Default Buy-In", text: $defaultBuyInText, prompt: Text("e.g. 50").foregroundColor(AppTheme.textSecondary))
                             .keyboardType(.decimalPad)
+                            .focused($focusedField, equals: .buyIn)
                             .foregroundStyle(.white)
                     }
                     .padding()
@@ -191,8 +192,12 @@ struct CreateGroupView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
-        .onTapGesture {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focusedField = nil }
+                    .fontWeight(.semibold)
+            }
         }
     }
     
@@ -213,7 +218,7 @@ struct CreateGroupView: View {
                     Text("Invite your friends with this code")
                         .foregroundStyle(AppTheme.textSecondary)
                 }
-                .padding(.top, 40)
+                .padding(.top, 24)
                 
                 InviteCard(code: group.groupId, kind: .group(name: group.name))
                     .padding(.horizontal, 24)
@@ -239,6 +244,7 @@ struct CreateGroupView: View {
     
     private func createGroup() {
         guard canCreate else { return }
+        focusedField = nil
         isCreating = true
         errorMessage = nil
         

@@ -79,7 +79,7 @@ struct SettlementView: View {
                 Spacer()
 
                 VStack {
-                    Text("\(currencySymbol)\(transfer.amount, specifier: "%.0f")")
+                    Text(Money.format(transfer.amount, symbol: currencySymbol))
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
                     Image(systemName: "arrow.right")
@@ -112,7 +112,7 @@ struct SettlementView: View {
             lines.append("No settlements needed. Everyone is balanced!")
         } else {
             for t in transfers {
-                lines.append("💸 \(t.from) pays \(t.to): \(currencySymbol)\(String(format: "%.0f", t.amount))")
+                lines.append("💸 \(t.from) pays \(t.to): \(Money.format(t.amount, symbol: currencySymbol))")
             }
         }
 

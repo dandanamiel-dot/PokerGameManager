@@ -69,10 +69,7 @@ struct PlayersView: View {
                         ScrollView {
                             LazyVStack(spacing: 8) {
                                 ForEach(players) { player in
-                                    NavigationLink(destination: PlayerDetailView(player: player, currencySymbol: currencySymbol)) {
-                                        playerRow(player)
-                                    }
-                                    .buttonStyle(.plain)
+                                    playerRow(player)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -113,27 +110,35 @@ struct PlayersView: View {
     
     // MARK: - Player Row
     
+    /// Tapping the row opens the player's details; only the trailing
+    /// ellipsis opens the actions menu.
     private func playerRow(_ player: Player) -> some View {
-        HStack(spacing: 14) {
-            // Avatar
-            Image(systemName: player.avatar)
-                .font(.title2)
-                .foregroundStyle(AppTheme.accent)
-                .frame(width: 44, height: 44)
-                .background(AppTheme.accent.opacity(0.12))
-                .clipShape(Circle())
-            
-            // Name & detail
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.name)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                Text("Joined \(player.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.gray)
+        HStack(spacing: 8) {
+            NavigationLink(destination: PlayerDetailView(player: player, currencySymbol: currencySymbol)) {
+                HStack(spacing: 14) {
+                    // Avatar
+                    Image(systemName: player.avatar)
+                        .font(.title2)
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(AppTheme.accent.opacity(0.12))
+                        .clipShape(Circle())
+                    
+                    // Name & detail
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(player.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Joined \(player.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            
-            Spacer()
+            .buttonStyle(.plain)
             
             // Per-row 3-dots menu
             Menu {
@@ -152,12 +157,15 @@ struct PlayersView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body)
-                    .foregroundStyle(.gray)
-                    .frame(width: 32, height: 32)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Actions for \(player.name)")
         }
-        .padding(14)
+        .padding(.vertical, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
         .background(AppTheme.cardBackground)
         .cornerRadius(14)
     }

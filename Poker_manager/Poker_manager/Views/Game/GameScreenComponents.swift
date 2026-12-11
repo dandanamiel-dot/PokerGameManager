@@ -48,13 +48,13 @@ struct PotHeaderView: View {
                 .foregroundStyle(AppTheme.textSecondary)
                 .font(.subheadline)
 
-            Text("\(currencySymbol)\(shownAmount, specifier: "%.0f")")
+            Text(Money.format(shownAmount, symbol: currencySymbol))
                 .font(.system(size: 56, weight: .bold, design: .rounded))
                 .foregroundStyle(AppTheme.accent)
                 .shadow(color: AppTheme.accent.opacity(0.3), radius: 20)
 
             if isActive && abs(currentPot - totalBuyIns) > 0.001 {
-                Text("Total buy-ins: \(currencySymbol)\(totalBuyIns, specifier: "%.0f")")
+                Text("Total buy-ins: \(Money.format(totalBuyIns, symbol: currencySymbol))")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }
@@ -66,49 +66,62 @@ struct PotHeaderView: View {
 // MARK: - Actions
 
 /// Buy In / Cash Out / End, for anyone who can run the game.
+/// The three buttons share the width evenly and keep the same side margins
+/// as the pot, chart and player sections.
 struct GameActionBar: View {
     let onBuyIn: () -> Void
     let onCashOut: () -> Void
     let onEnd: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            AccentButton(title: "Buy In", icon: "plus.circle.fill", action: onBuyIn)
+        HStack(spacing: 10) {
+            Button(action: onBuyIn) {
+                label(title: "Buy In", icon: "plus.circle.fill")
+                    .foregroundStyle(Color.black)
+                    .background(AppTheme.primaryGradient)
+                    .clipShape(Capsule())
+                    .shadow(color: AppTheme.accent.opacity(0.4), radius: 10)
+            }
 
             Button(action: onCashOut) {
-                HStack(spacing: 6) {
-                    Image(systemName: "banknote")
-                    Text("Cash Out")
-                }
-                .fontWeight(.bold)
-                .foregroundStyle(AppTheme.accent)
-                .padding(.vertical, 12)
-                .padding(.horizontal, 20)
-                .background(AppTheme.cardBackground)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AppTheme.accent.opacity(0.4), lineWidth: 1.5)
-                )
+                label(title: "Cash Out", icon: "banknote")
+                    .foregroundStyle(AppTheme.accent)
+                    .background(AppTheme.cardBackground)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(AppTheme.accent.opacity(0.4), lineWidth: 1.5)
+                    )
             }
 
             Button(action: onEnd) {
-                HStack(spacing: 6) {
-                    Image(systemName: "flag.checkered")
-                    Text("End")
-                }
-                .fontWeight(.bold)
-                .foregroundStyle(.white.opacity(0.7))
-                .padding(.vertical, 12)
-                .padding(.horizontal, 20)
-                .background(AppTheme.cardBackground)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(0.15), lineWidth: 1)
-                )
+                label(title: "End", icon: "flag.checkered")
+                    .foregroundStyle(.white.opacity(0.7))
+                    .background(AppTheme.cardBackground)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                    )
             }
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal)
+    }
+
+    private func label(title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(title)
+                .lineLimit(1)
+        }
+        .font(.subheadline)
+        .fontWeight(.bold)
+        .minimumScaleFactor(0.8)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .contentShape(Capsule())
     }
 }
 
@@ -300,7 +313,7 @@ struct PotTimelineChart: View {
                                 HStack(spacing: 4) {
                                     Text(nearest.isCashOut ? "Cashed out:" : "Bought in:")
                                         .foregroundStyle(AppTheme.textSecondary)
-                                    Text("\(nearest.isCashOut ? "-" : "+")\(currencySymbol)\(nearest.eventAmount, specifier: "%.0f")")
+                                    Text(Money.signed(nearest.isCashOut ? -nearest.eventAmount : nearest.eventAmount, symbol: currencySymbol))
                                         .bold()
                                         .foregroundStyle(nearest.isCashOut ? .orange : AppTheme.accent)
                                 }
@@ -335,7 +348,7 @@ struct PotTimelineChart: View {
                         .foregroundStyle(Color.white.opacity(0.15))
                     AxisValueLabel() {
                         if let val = value.as(Double.self) {
-                            Text("\(currencySymbol)\(String(format: "%.0f", val))")
+                            Text(Money.format(val, symbol: currencySymbol))
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
@@ -434,35 +447,29 @@ struct GamePlayersList: View {
     }
 
     private func money(_ value: Double) -> String {
-        "\(currencySymbol)\(String(format: "%.0f", value))"
+        Money.format(value, symbol: currencySymbol)
     }
 
     @ViewBuilder
     private func row(_ player: GamePlayerRowData, showsChevron: Bool) -> some View {
-        HStack {
-            if isActive {
+        HStack(spacing: 8) {
+            if isActive && !player.hasCashedOut {
+                // Still at the table: show what they have put in.
                 PlayerRow(
                     name: player.name,
-                    detail: player.hasCashedOut ? "Cashed out" : "\(player.buyInCount) buy-ins",
-                    amount: player.hasCashedOut ? money(player.cashOut ?? 0) : money(player.totalBuyIn),
-                    isPositive: !player.hasCashedOut
+                    detail: pluralize(player.buyInCount, "buy-in"),
+                    amount: money(player.totalBuyIn),
+                    isPositive: true
                 )
-
-                if player.hasCashedOut {
-                    Text("OUT")
-                        .font(.caption2.bold())
-                        .foregroundStyle(AppTheme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(AppTheme.accent.opacity(0.12))
-                        .clipShape(Capsule())
-                }
             } else {
+                // Cashed out, or the game is over: show the result.
                 PlayerRow(
                     name: player.name,
-                    detail: player.profitLoss >= 0 ? "Won" : "Lost",
-                    amount: money(abs(player.profitLoss)),
-                    isPositive: player.profitLoss >= 0
+                    detail: "\(pluralize(player.buyInCount, "buy-in")) · \(money(player.totalBuyIn))",
+                    amount: Money.signed(player.profitLoss, symbol: currencySymbol),
+                    isPositive: player.profitLoss >= 0,
+                    secondaryAmount: player.cashOut.map { "Cashed out \(money($0))" },
+                    badge: isActive ? "OUT" : nil
                 )
             }
 
@@ -470,9 +477,10 @@ struct GamePlayersList: View {
                 Image(systemName: "chevron.right")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
-                    .padding(.trailing, 4)
+                    .frame(width: 12)
             }
         }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal)
     }
 }
@@ -483,7 +491,7 @@ enum GameSummary {
     static func text(date: Date, isActive: Bool, totalBuyIns: Double, players: [GamePlayerRowData], currencySymbol: String) -> String {
         let dateStr = date.formatted(date: .abbreviated, time: .shortened)
         let statusStr = isActive ? "🟢 In Progress" : "✅ Completed"
-        let potStr = "\(currencySymbol)\(String(format: "%.0f", totalBuyIns))"
+        let potStr = Money.format(totalBuyIns, symbol: currencySymbol)
 
         var lines: [String] = [
             "🃏 All-In Poker Manager",
@@ -494,11 +502,9 @@ enum GameSummary {
         ]
 
         for player in players.sorted(by: { $0.profitLoss > $1.profitLoss }) {
-            let buyIn = "\(currencySymbol)\(String(format: "%.0f", player.totalBuyIn))"
+            let buyIn = Money.format(player.totalBuyIn, symbol: currencySymbol)
             if player.hasCashedOut {
-                let net = player.profitLoss
-                let sign = net >= 0 ? "+" : ""
-                let netStr = "\(sign)\(currencySymbol)\(String(format: "%.0f", net))"
+                let netStr = Money.signed(player.profitLoss, symbol: currencySymbol)
                 lines.append("• \(player.name): bought in \(buyIn) → \(netStr)")
             } else {
                 lines.append("• \(player.name): bought in \(buyIn) (still playing)")
@@ -572,9 +578,9 @@ extension ActivityEvent {
         case .joined:
             action = "joined the game"
         case .buyIn(let amount):
-            action = "bought in for \(currencySymbol)\(String(format: "%.0f", amount))"
+            action = "bought in for \(Money.format(amount, symbol: currencySymbol))"
         case .cashOut(let amount):
-            action = "cashed out \(currencySymbol)\(String(format: "%.0f", amount))"
+            action = "cashed out \(Money.format(amount, symbol: currencySymbol))"
         case .ended:
             return AttributedString("Game ended")
         }

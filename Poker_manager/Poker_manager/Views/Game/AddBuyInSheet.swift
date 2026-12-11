@@ -114,10 +114,10 @@ struct AddBuyInSheet: View {
 
                     if let currentInvestment {
                         HStack {
-                            Text("Current: \(currencySymbol)\(String(format: "%.0f", currentInvestment))")
+                            Text("Current: \(Money.format(currentInvestment, symbol: currencySymbol))")
                             Spacer()
                             if let value = amountValue {
-                                Text("New Total: \(currencySymbol)\(String(format: "%.0f", currentInvestment + value))")
+                                Text("New Total: \(Money.format(currentInvestment + value, symbol: currencySymbol))")
                                     .foregroundStyle(AppTheme.accent)
                                     .bold()
                             }
@@ -160,7 +160,7 @@ struct AddBuyInSheet: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if choice.currentBuyIn > 0 {
-                    Text("In: \(currencySymbol)\(String(format: "%.0f", choice.currentBuyIn))")
+                    Text("In: \(Money.format(choice.currentBuyIn, symbol: currencySymbol))")
                         .font(.caption2)
                         .foregroundStyle(.gray)
                 }

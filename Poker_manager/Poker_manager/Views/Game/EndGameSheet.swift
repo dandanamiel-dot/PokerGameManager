@@ -53,6 +53,8 @@ struct EndGameSheet: View {
 
     private var diff: Double { totalCashOut - totalBuyIns }
     private var isBalanced: Bool { abs(diff) <= 1 }
+    /// How far the counts are from the pot, e.g. "₪50", shown the same way in the warning and the button.
+    private var mismatchAmount: String { Money.format(abs(diff), symbol: currencySymbol) }
 
     private var hasInvalidEntry: Bool {
         editableIds.contains { id in
@@ -73,7 +75,7 @@ struct EndGameSheet: View {
                         .foregroundStyle(AppTheme.textSecondary)
                         .multilineTextAlignment(.center)
 
-                    Text("Total must equal the pot of \(currencySymbol)\(totalBuyIns, specifier: "%.0f")")
+                    Text("Total must equal the pot of \(Money.format(totalBuyIns, symbol: currencySymbol))")
                         .font(.caption)
                         .foregroundStyle(AppTheme.accent.opacity(0.7))
                 }
@@ -92,7 +94,7 @@ struct EndGameSheet: View {
                         .fontWeight(.bold)
                 } else {
                     VStack(spacing: 4) {
-                        Text("⚠️ Mismatch: \(currencySymbol)\(diff, specifier: "%.0f")")
+                        Text("⚠️ Mismatch: \(mismatchAmount) \(diff > 0 ? "over" : "short")")
                             .foregroundStyle(AppTheme.loss)
                             .fontWeight(.bold)
                         Text("Adjust values so the total equals the pot")
@@ -110,7 +112,7 @@ struct EndGameSheet: View {
                     confirm()
                 }
             } else {
-                SheetPrimaryButton(title: "Balance Required (\(currencySymbol)\(String(format: "%.0f", abs(diff))) off)", isEnabled: false) {}
+                SheetPrimaryButton(title: "Balance Required (\(mismatchAmount) off)", isEnabled: false) {}
             }
         }
         .toolbar {
@@ -165,7 +167,7 @@ struct EndGameSheet: View {
                             .background(AppTheme.accent.opacity(0.12))
                             .clipShape(Capsule())
                     } else {
-                        Text("Buy-in: \(currencySymbol)\(player.totalBuyIn, specifier: "%.0f")")
+                        Text("Buy-in: \(Money.format(player.totalBuyIn, symbol: currencySymbol))")
                             .font(.caption2)
                             .foregroundStyle(AppTheme.textSecondary)
                     }
@@ -174,7 +176,7 @@ struct EndGameSheet: View {
                 Spacer()
 
                 if let cashedOut = player.cashedOut {
-                    Text("\(currencySymbol)\(cashedOut, specifier: "%.0f")")
+                    Text(Money.format(cashedOut, symbol: currencySymbol))
                         .font(.title2.bold())
                         .foregroundStyle(AppTheme.accent.opacity(0.5))
                         .frame(width: 110, alignment: .trailing)

@@ -43,6 +43,14 @@ struct HomeView: View {
         recentGames.first(where: { $0.status == .active })
     }
 
+    /// Active game's pot, or the sum of all tracked (non-active) games.
+    private var potAmount: Double {
+        if let activeGame {
+            return activeGame.totalPot
+        }
+        return recentGames.reduce(0) { $0 + $1.totalPot }
+    }
+
     private var isWatchingLiveGame: Bool {
         hasActiveRoom && !isHost
     }
@@ -88,7 +96,7 @@ struct HomeView: View {
                                     .foregroundStyle(AppTheme.textSecondary)
                                     .font(.subheadline)
 
-                                Text("\(currencySymbol)\(activeGame?.totalPot ?? 0, specifier: "%.2f")")
+                                Text(Money.format(potAmount, symbol: currencySymbol))
                                     .font(.system(size: 48, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
 
@@ -140,10 +148,6 @@ struct HomeView: View {
                                         .font(.subheadline)
                                         .foregroundStyle(AppTheme.textSecondary)
                                         .multilineTextAlignment(.center)
-                                    AccentButton(title: "Start New Game", icon: "plus") {
-                                        showNewGameSheet = true
-                                    }
-                                    .padding(.top, 4)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 32)
@@ -179,7 +183,12 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showNewGameSheet) {
-            NewGameSheet(groupId: groupId, currencySymbol: currencySymbol, defaultBuyIn: group?.defaultBuyIn)
+            NewGameSheet(
+                groupId: groupId,
+                currencySymbol: currencySymbol,
+                defaultBuyIn: group?.defaultBuyIn,
+                onStarted: { onOpenTable?() }
+            )
         }
         .sheet(item: $gameToEdit) { game in
             EditGameSheet(game: game)
@@ -189,7 +198,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showSettings) {
             if let group = group {
-                GroupSettingsSheet(group: group)
+                GroupSettingsSheet(group: group, onGroupGone: onExit)
             }
         }
         .alert("Delete Game?", isPresented: $showDeleteGameAlert) {

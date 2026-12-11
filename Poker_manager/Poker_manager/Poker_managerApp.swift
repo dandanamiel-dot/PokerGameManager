@@ -11,21 +11,15 @@ import FirebaseCore
 
 @main
 struct Poker_managerApp: App {
-    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
-    
     init() {
         FirebaseApp.configure()
     }
     
     var body: some Scene {
         WindowGroup {
+            // WelcomeView shows the splash, then onboarding on first launch,
+            // then the landing screen.
             WelcomeView()
-                .fullScreenCover(isPresented: .init(
-                    get: { !hasSeenOnboarding },
-                    set: { if !$0 { hasSeenOnboarding = true } }
-                )) {
-                    OnboardingView(hasSeenOnboarding: $hasSeenOnboarding)
-                }
         }
         .modelContainer(for: [
             Player.self,

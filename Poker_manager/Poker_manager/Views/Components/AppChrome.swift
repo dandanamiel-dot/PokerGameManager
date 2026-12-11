@@ -19,12 +19,19 @@ struct ScreenHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: () -> Leading
     @ViewBuilder var trailing: () -> Trailing
 
+    /// Leading and trailing slots share one fixed width so the title is
+    /// always centred, whatever (or nothing) sits on either side.
+    private static var sideWidth: CGFloat { 88 }
+
     var body: some View {
         HStack(spacing: 0) {
-            leading()
-                .frame(width: 44, height: 44, alignment: .leading)
-
-            Spacer(minLength: 8)
+            // The HStack + Spacer keeps the slot in the layout even when
+            // `leading` is EmptyView (a frame on EmptyView takes no space).
+            HStack(spacing: 0) {
+                leading()
+                Spacer(minLength: 0)
+            }
+            .frame(width: Self.sideWidth, height: 44, alignment: .leading)
 
             VStack(spacing: 2) {
                 if let subtitle {
@@ -38,15 +45,20 @@ struct ScreenHeader<Leading: View, Trailing: View>: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity)
 
-            Spacer(minLength: 8)
-
-            trailing()
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                trailing()
+            }
+            .frame(width: Self.sideWidth, height: 44, alignment: .trailing)
         }
+        .frame(minHeight: 44)
         .padding(.horizontal)
         .padding(.top, 8)
         .padding(.bottom, 4)
+        // Opaque, so scrolled content never shows through the header.
+        .background(AppTheme.background.ignoresSafeArea(edges: .top))
     }
 }
 

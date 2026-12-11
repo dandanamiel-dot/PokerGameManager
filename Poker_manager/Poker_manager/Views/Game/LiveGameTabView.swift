@@ -151,7 +151,7 @@ struct LiveGameTabView: View {
                     Text("\(hostName(room))'s game is live")
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("\(room.players.count) players · \(room.currencySymbol ?? "")\(String(format: "%.0f", room.totalPot)) pot")
+                    Text("\(pluralize(room.players.count, "player")) · \(Money.format(room.totalPot, symbol: room.currencySymbol ?? "")) pot")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }

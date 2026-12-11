@@ -58,9 +58,9 @@ struct PlayerDetailView: View {
                         // Stats Grid
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
                             StatCard(title: "Games Played", value: "\(gamesPlayed)", icon: "gamecontroller", trend: nil)
-                            StatCard(title: "Total Invested", value: "\(currencySymbol)\(String(format: "%.0f", totalInvested))", icon: "arrow.down.circle", trend: nil)
-                            StatCard(title: "Net Profit", value: "\(currencySymbol)\(String(format: "%.0f", netProfit))", icon: "banknote", trend: nil)
-                            StatCard(title: "Best Win", value: "\(currencySymbol)\(String(format: "%.0f", bestWin))", icon: "trophy", trend: nil)
+                            StatCard(title: "Total Invested", value: Money.format(totalInvested, symbol: currencySymbol), icon: "arrow.down.circle", trend: nil)
+                            StatCard(title: "Net Profit", value: Money.signed(netProfit, symbol: currencySymbol), icon: "banknote", trend: nil)
+                            StatCard(title: "Best Win", value: Money.format(bestWin, symbol: currencySymbol), icon: "trophy", trend: nil)
                         }
                         .padding(.horizontal)
                     
@@ -114,12 +114,12 @@ struct PlayerDetailView: View {
                                             Text(session.joinedAt.formatted(date: .abbreviated, time: .omitted))
                                                 .font(.caption)
                                                 .foregroundStyle(AppTheme.textSecondary)
-                                            Text("Buy-in: \(currencySymbol)\(String(format: "%.0f", session.totalBuyIn))")
+                                            Text("Buy-in: \(Money.format(session.totalBuyIn, symbol: currencySymbol))")
                                                 .font(.caption2)
                                                 .foregroundStyle(AppTheme.textSecondary.opacity(0.7))
                                         }
                                         Spacer()
-                                        Text("\(session.profitLoss >= 0 ? "+" : "")\(currencySymbol)\(String(format: "%.0f", session.profitLoss))")
+                                        Text(Money.signed(session.profitLoss, symbol: currencySymbol))
                                             .font(.title3)
                                             .fontWeight(.bold)
                                             .foregroundStyle(session.profitLoss >= 0 ? AppTheme.profit : AppTheme.loss)

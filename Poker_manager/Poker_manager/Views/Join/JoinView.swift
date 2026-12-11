@@ -287,7 +287,16 @@ struct JoinView: View {
     /// A pasted invite message or link is replaced by just its code.
     private func codeChanged(to newValue: String) {
         errorMessage = nil
-        guard newValue.count > 8, let code = JoinCode.parse(newValue) else { return }
+        // Show a typed code in capitals (the parser accepts either case).
+        // Longer text may be a pasted message or link; it is handled below.
+        if newValue.count <= 8 {
+            let upper = newValue.uppercased()
+            if upper != newValue {
+                codeText = upper
+            }
+            return
+        }
+        guard let code = JoinCode.parse(newValue) else { return }
         codeText = code.code
         if trimmedName.isEmpty {
             focusedField = .name

@@ -42,6 +42,8 @@ struct FloatingTabBar: View {
                         }
                     )
                 }
+                .accessibilityLabel(tabs[index].title)
+                .accessibilityAddTraits(selectedTab == index ? .isSelected : [])
             }
         }
         .padding(6)

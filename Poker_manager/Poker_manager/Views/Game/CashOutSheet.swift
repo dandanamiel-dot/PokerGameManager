@@ -80,7 +80,7 @@ struct CashOutSheet: View {
                         let profit = value - player.totalBuyIn
                         HStack(spacing: 4) {
                             Image(systemName: profit >= 0 ? "arrow.up.right" : "arrow.down.right")
-                            Text("\(profit >= 0 ? "+" : "")\(currencySymbol)\(String(format: "%.0f", profit))")
+                            Text(Money.signed(profit, symbol: currencySymbol))
                         }
                         .font(.subheadline.bold())
                         .foregroundStyle(profit >= 0 ? AppTheme.profit : AppTheme.loss)
@@ -112,7 +112,7 @@ struct CashOutSheet: View {
                     .font(.caption)
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text("In: \(currencySymbol)\(String(format: "%.0f", player.totalBuyIn))")
+                Text("In: \(Money.format(player.totalBuyIn, symbol: currencySymbol))")
                     .font(.caption2)
                     .foregroundStyle(.gray)
             }

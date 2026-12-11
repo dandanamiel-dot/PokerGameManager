@@ -20,14 +20,14 @@ struct GameRowView: View {
                             Text(game.date.formatted(date: .abbreviated, time: .shortened))
                                 .foregroundStyle(.white)
                                 .fontWeight(.medium)
-                            Text("\(game.playerCount) Players")
+                            Text(pluralize(game.playerCount, "player"))
                                 .foregroundStyle(AppTheme.textSecondary)
                                 .font(.caption)
                         }
 
                         Spacer()
 
-                        Text("\(currencySymbol)\(String(format: "%.0f", game.totalPot))")
+                        Text(Money.format(game.totalPot, symbol: currencySymbol))
                             .foregroundStyle(AppTheme.accent)
                             .fontWeight(.bold)
 

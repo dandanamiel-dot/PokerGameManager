@@ -4,6 +4,8 @@ import SwiftData
 struct NewGameSheet: View {
     let groupId: String
     let currencySymbol: String
+    /// Called after the game was saved and the sheet dismissed (e.g. to open the table).
+    var onStarted: (() -> Void)? = nil
     
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -14,9 +16,10 @@ struct NewGameSheet: View {
     @State private var showAddPlayer = false
     @State private var saveErrorMessage: String?
     
-    init(groupId: String = "local", currencySymbol: String = "₪", defaultBuyIn: Double? = nil) {
+    init(groupId: String = "local", currencySymbol: String = "₪", defaultBuyIn: Double? = nil, onStarted: (() -> Void)? = nil) {
         self.groupId = groupId
         self.currencySymbol = currencySymbol
+        self.onStarted = onStarted
         if let defaultBuyIn, defaultBuyIn > 0 {
             _buyInAmount = State(initialValue: String(format: "%.0f", defaultBuyIn))
         } else {
@@ -147,7 +150,10 @@ struct NewGameSheet: View {
         }
         .appSheet(title: "New Game")
         .sheet(isPresented: $showAddPlayer) {
-            AddPlayerView(groupId: groupId)
+            AddPlayerView(groupId: groupId) { player in
+                // Select the player that was just added
+                selectedPlayerIds.insert(player.id)
+            }
         }
         .alert("Save Error", isPresented: .init(
             get: { saveErrorMessage != nil },
@@ -180,12 +186,20 @@ struct NewGameSheet: View {
             return
         }
         dismiss()
+        if let onStarted {
+            // Let the sheet finish closing before switching screens
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                onStarted()
+            }
+        }
     }
 }
 
 // View for adding a player on the fly
 struct AddPlayerView: View {
     let groupId: String
+    /// Called with the new player after it was saved.
+    var onAdded: ((Player) -> Void)? = nil
     
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -193,8 +207,9 @@ struct AddPlayerView: View {
     @FocusState private var nameFieldFocused: Bool
     @State private var saveErrorMessage: String?
     
-    init(groupId: String = "local") {
+    init(groupId: String = "local", onAdded: ((Player) -> Void)? = nil) {
         self.groupId = groupId
+        self.onAdded = onAdded
     }
     
     private var trimmedName: String {
@@ -257,6 +272,7 @@ struct AddPlayerView: View {
         modelContext.insert(player)
         do {
             try modelContext.save()
+            onAdded?(player)
             dismiss()
         } catch {
             print("⚠️ SwiftData save error: \(error)")
