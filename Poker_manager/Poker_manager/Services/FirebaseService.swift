@@ -62,6 +62,8 @@ class FirebaseService: ObservableObject {
                 if let user = result?.user {
                     self?.currentUserId = user.uid
                     self?.isAuthenticated = true
+                    // Screens that asked for groups before sign-in finished got nothing
+                    self?.loadUserGroups()
                 } else {
                     self?.connectionError = error?.localizedDescription ?? "Authentication failed"
                 }
@@ -460,7 +462,7 @@ class FirebaseService: ObservableObject {
         docRef.getDocument { [weak self] snapshot, error in
             if let snapshot = snapshot, snapshot.exists {
                 // Code collision — retry
-                self?.createGroup(name: name, displayName: displayName, completion: completion)
+                self?.createGroup(name: name, displayName: displayName, currency: currency, defaultBuyIn: defaultBuyIn, completion: completion)
                 return
             }
             

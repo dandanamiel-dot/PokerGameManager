@@ -249,7 +249,7 @@ struct GroupSettingsSheet: View {
             )
             let players = try modelContext.fetch(descriptor)
             for player in players {
-                modelContext.delete(player)
+                player.remove(from: modelContext)
             }
             try modelContext.save()
         } catch {

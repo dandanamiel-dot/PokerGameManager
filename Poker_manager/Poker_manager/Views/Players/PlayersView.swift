@@ -19,7 +19,7 @@ struct PlayersView: View {
         self.currencySymbol = currencySymbol
         let gId = groupId
         _players = Query(
-            filter: #Predicate<Player> { $0.groupId == gId },
+            filter: #Predicate<Player> { $0.groupId == gId && $0.isArchived == false },
             sort: \Player.name
         )
     }
@@ -130,7 +130,7 @@ struct PlayersView: View {
             }
         } message: {
             if let player = playerToDelete {
-                Text("Are you sure you want to delete \(player.name)? This action cannot be undone.")
+                Text("\(player.name) will be removed from the list. Results from past games are kept.")
             }
         }
         .alert("Save Error", isPresented: .init(
@@ -198,7 +198,7 @@ struct PlayersView: View {
     
     private func deletePlayer(_ player: Player) {
         withAnimation {
-            modelContext.delete(player)
+            player.remove(from: modelContext)
             do {
                 try modelContext.save()
             } catch {

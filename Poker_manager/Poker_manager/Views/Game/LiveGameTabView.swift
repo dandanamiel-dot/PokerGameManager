@@ -3,6 +3,7 @@ import SwiftData
 
 struct LiveGameTabView: View {
     let groupId: String
+    var currencySymbol: String = "₪"
     
     @Environment(\.modelContext) private var modelContext
     @Query private var allGames: [GameSession]
@@ -15,8 +16,9 @@ struct LiveGameTabView: View {
     @State private var joiningCode: String?
     @State private var joinError: String?
     
-    init(groupId: String) {
+    init(groupId: String, currencySymbol: String = "₪") {
         self.groupId = groupId
+        self.currencySymbol = currencySymbol
         let gId = groupId
         _allGames = Query(
             filter: #Predicate<GameSession> { $0.groupId == gId }
@@ -30,7 +32,7 @@ struct LiveGameTabView: View {
     var body: some View {
         Group {
             if let game = activeGame {
-                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true)
+                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol)
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()

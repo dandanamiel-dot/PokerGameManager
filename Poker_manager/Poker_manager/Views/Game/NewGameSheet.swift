@@ -18,7 +18,7 @@ struct NewGameSheet: View {
         self.groupId = groupId
         let gId = groupId
         _players = Query(
-            filter: #Predicate<Player> { $0.groupId == gId },
+            filter: #Predicate<Player> { $0.groupId == gId && $0.isArchived == false },
             sort: \Player.name
         )
     }

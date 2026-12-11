@@ -19,6 +19,15 @@ class GameViewModel: ObservableObject {
         fetchPlayers()
     }
     
+    /// Players you can pick for a buy-in: everyone not archived, plus anyone
+    /// already in this game.
+    var pickablePlayers: [Player] {
+        let inGame = Set(activeSession.playerSessions.compactMap { $0.player?.id })
+        return availablePlayers
+            .filter { !$0.isArchived || inGame.contains($0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    
     func fetchPlayers() {
         let gId = groupId
         do {

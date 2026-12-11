@@ -30,7 +30,7 @@ struct AddBuyInSheet: View {
                     
                     // Player Selection
                     LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(viewModel.availablePlayers) { player in
+                        ForEach(viewModel.pickablePlayers) { player in
                             Button {
                                 selectedPlayer = player
                             } label: {

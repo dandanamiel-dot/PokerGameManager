@@ -31,7 +31,7 @@ struct MainTabView: View {
                 HomeView(group: group, currencySymbol: currencySymbol, groupId: groupId, onExit: onExit, onSeeAllGames: { selectedTab = 2 }, onOpenTable: { withAnimation { selectedTab = 1 } })
                     .tag(0)
                 
-                LiveGameTabView(groupId: groupId)
+                LiveGameTabView(groupId: groupId, currencySymbol: currencySymbol)
                     .tag(1)
                 
                 HistoryView(currencySymbol: currencySymbol, groupId: groupId)
@@ -76,7 +76,11 @@ struct MainTabView: View {
             
             var addedAny = false
             for (_, memberName) in activeGroup.memberNames {
-                if !existingNames.contains(memberName.lowercased()) {
+                // A member who left and came back gets their old player back
+                if let archived = existingPlayers.first(where: { $0.isArchived && $0.name.lowercased() == memberName.lowercased() }) {
+                    archived.isArchived = false
+                    addedAny = true
+                } else if !existingNames.contains(memberName.lowercased()) {
                     let player = Player(name: memberName, groupId: gId)
                     modelContext.insert(player)
                     addedAny = true
