@@ -8,7 +8,7 @@ struct LiveGameTabView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var allGames: [GameSession]
     @State private var showNewGameSheet = false
-    @State private var showJoinGame = false
+    @State private var showJoin = false
     private let firebaseService = FirebaseService.shared
     @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom != nil
     @State private var isHost: Bool = FirebaseService.shared.isHost
@@ -36,9 +36,7 @@ struct LiveGameTabView: View {
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()
-            } else if showJoinGame {
-            JoinGameView()
-        } else {
+            } else {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
                 
@@ -54,7 +52,7 @@ struct LiveGameTabView: View {
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
                     
-                    Text("Start a new session to track chips,\nbuys-ins, and cash-outs.")
+                    Text("Start a new session to track chips,\nbuy-ins, and cash-outs.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal)
@@ -76,13 +74,13 @@ struct LiveGameTabView: View {
                     }
                     .padding(.top)
                     
-                    // Join Game Button
+                    // Join with a game (or group) code
                     Button {
-                        showJoinGame = true
+                        showJoin = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "antenna.radiowaves.left.and.right")
-                            Text("Join a Game")
+                            Text(isRealGroup ? "Join with a code" : "Join a Game")
                         }
                         .font(.headline)
                         .foregroundStyle(AppTheme.accent)
@@ -100,6 +98,9 @@ struct LiveGameTabView: View {
             }
             .sheet(isPresented: $showNewGameSheet) {
                 NewGameSheet(groupId: groupId)
+            }
+            .sheet(isPresented: $showJoin) {
+                JoinView()
             }
         }
         }
@@ -124,6 +125,11 @@ struct LiveGameTabView: View {
         .onReceive(firebaseService.$isHost) { hostValue in
             isHost = hostValue
         }
+    }
+    
+    /// A real group (not Quick Start), whose live games are listed above.
+    private var isRealGroup: Bool {
+        groupId != "local"
     }
     
     private func liveRoomCard(_ room: GameRoom) -> some View {

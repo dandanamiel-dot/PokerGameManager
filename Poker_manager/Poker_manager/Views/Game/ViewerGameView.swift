@@ -1,8 +1,9 @@
-
 import SwiftUI
 import SwiftData
-import Charts
 
+/// A live game hosted on another phone, read from the shared room. Same
+/// layout, sheets and rules as the host's GameSessionView; co-admins get the
+/// same Buy In / Cash Out / End controls.
 struct ViewerGameView: View {
     @Environment(\.modelContext) private var modelContext
     private let firebaseService = FirebaseService.shared
@@ -15,292 +16,71 @@ struct ViewerGameView: View {
     @State private var showCashOut = false
     @State private var showEndGame = false
     @State private var showMembers = false
+    @State private var showInvite = false
     @State private var actionError: String?
     @State private var savedToHistory = false
-    
+    /// Show the settlement once the game we just ended comes back completed
+    @State private var awaitingSettlement = false
+
     private var currencySymbol: String {
         activeRoom?.currencySymbol ?? firebaseService.activeGroup?.currencySymbol ?? "₪"
     }
-    
+
     /// Co-admins (not the host, who has the full game screen) can run the game from here.
     private func canManage(_ room: GameRoom) -> Bool {
         isAdmin && room.isActive && room.supportsSharedControl
     }
-    
+
     var body: some View {
         ZStack {
             AppTheme.background.ignoresSafeArea()
-            
+
             if let room = activeRoom {
                 VStack(spacing: 0) {
-                    // Header
-                    HStack {
-                        Button {
-                            firebaseService.leaveRoom()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .foregroundStyle(.white)
-                                .padding()
-                                .background(Color.black.opacity(0.3))
-                                .clipShape(Circle())
-                        }
-                        
-                        Spacer()
-                        
-                        VStack(spacing: 2) {
-                            Text("Live Game")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(liveColor(room))
-                                    .frame(width: 6, height: 6)
-                                Text(liveLabel(room))
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(liveColor(room))
-                                if room.isActive {
-                                    Text("·")
-                                        .font(.caption2)
-                                        .foregroundStyle(.gray)
-                                    Image(systemName: "eye.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.gray)
-                                    Text("\(activeViewerCount)")
-                                        .font(.caption2.bold())
-                                        .foregroundStyle(.gray)
-                                }
+                    ScreenHeader(
+                        title: GameScreenStatus.title(isShared: true),
+                        subtitle: statusLine(room),
+                        leading: {
+                            HeaderControls.backButton {
+                                firebaseService.leaveRoom()
                             }
-                        }
-                        
-                        Spacer()
-                        
-                        // Room code badge
-                        Text(room.roomCode)
-                            .font(.caption.bold().monospaced())
-                            .foregroundStyle(AppTheme.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(AppTheme.accent.opacity(0.15))
-                            .clipShape(Capsule())
-                    }
-                    .padding()
-                    
-                    if canManage(room) {
-                        adminBar
-                    }
-                    
+                        },
+                        trailing: { headerMenu(room) }
+                    )
+
                     ScrollView {
                         VStack(spacing: 24) {
-                            // Pot Display
-                            VStack(spacing: 8) {
-                                Text(room.status == "active" ? "Current Pot" : "Final Pot")
-                                    .foregroundStyle(AppTheme.textSecondary)
-                                    .font(.subheadline)
-                                
-                                Text("\(currencySymbol)\(room.totalPot, specifier: "%.0f")")
-                                    .font(.system(size: 56, weight: .bold, design: .rounded))
-                                    .foregroundStyle(AppTheme.accent)
-                                    .shadow(color: AppTheme.accent.opacity(0.3), radius: 20)
-                            }
-                            .padding(.vertical, 20)
-                            
-                            // Last activity, ticking so it always reads "just now", "2 min ago"...
-                            if room.isActive, let last = room.buyInTimeline.last {
-                                TimelineView(.periodic(from: .now, by: 30)) { context in
-                                    Text("\(feedDescription(last)) · \(relativeTime(last.timestamp, now: context.date))")
-                                        .font(.footnote)
-                                        .foregroundStyle(AppTheme.textSecondary)
-                                        .multilineTextAlignment(.center)
-                                        .padding(.horizontal)
+                            PotHeaderView(
+                                isActive: room.isActive,
+                                currentPot: room.totalPot,
+                                totalBuyIns: totalBuyIns(room),
+                                currencySymbol: currencySymbol
+                            )
+
+                            if canManage(room) {
+                                GameActionBar(
+                                    onBuyIn: { showBuyIn = true },
+                                    onCashOut: { showCashOut = true },
+                                    onEnd: { showEndGame = true }
+                                )
+                            } else if !room.isActive {
+                                GameCompletedBar {
+                                    showSettlement = true
                                 }
                             }
-                            
-                            // Status indicator
-                            if room.status == "completed" {
-                                HStack(spacing: 12) {
-                                    HStack {
-                                        Image(systemName: "checkmark.circle.fill")
-                                        Text("Game Completed")
-                                    }
-                                    .font(.headline)
-                                    .foregroundStyle(AppTheme.accent)
-                                    .padding()
-                                    .background(AppTheme.accent.opacity(0.1))
-                                    .clipShape(Capsule())
-                                    
-                                    if !room.settlement.isEmpty {
-                                        Button {
-                                            showSettlement = true
-                                        } label: {
-                                            HStack {
-                                                Image(systemName: "doc.text.magnifyingglass")
-                                                Text("Settlement")
-                                            }
-                                            .font(.headline)
-                                            .foregroundStyle(.white)
-                                            .padding()
-                                            .background(AppTheme.cardBackground)
-                                            .clipShape(Capsule())
-                                            .overlay(
-                                                Capsule().stroke(AppTheme.accent.opacity(0.3), lineWidth: 1)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            // Pot Timeline Chart
+
                             if room.buyInTimeline.count > 1 {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    Text("Pot Timeline")
-                                        .font(.headline)
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal)
-                                    
-                                    Chart {
-                                        ForEach(Array(room.buyInTimeline.enumerated()), id: \.offset) { _, point in
-                                            LineMark(
-                                                x: .value("Time", point.timestamp),
-                                                y: .value("Pot", point.cumulativeTotal)
-                                            )
-                                            .foregroundStyle(AppTheme.accent)
-                                            .lineStyle(StrokeStyle(lineWidth: 2.5))
-                                            .interpolationMethod(.stepEnd)
-                                            
-                                            AreaMark(
-                                                x: .value("Time", point.timestamp),
-                                                y: .value("Pot", point.cumulativeTotal)
-                                            )
-                                            .foregroundStyle(
-                                                .linearGradient(
-                                                    colors: [AppTheme.accent.opacity(0.3), AppTheme.accent.opacity(0.0)],
-                                                    startPoint: .top,
-                                                    endPoint: .bottom
-                                                )
-                                            )
-                                            .interpolationMethod(.stepEnd)
-                                        }
-                                    }
-                                    .frame(height: 180)
-                                    .chartYAxis {
-                                        AxisMarks(position: .leading) { value in
-                                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [4, 4]))
-                                                .foregroundStyle(Color.white.opacity(0.15))
-                                            AxisValueLabel() {
-                                                if let val = value.as(Double.self) {
-                                                    Text("\(currencySymbol)\(String(format: "%.0f", val))")
-                                                        .font(.caption2)
-                                                        .foregroundStyle(AppTheme.textSecondary)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .chartXAxis {
-                                        AxisMarks { value in
-                                            AxisValueLabel(format: .dateTime.hour().minute())
-                                                .foregroundStyle(AppTheme.textSecondary)
-                                        }
-                                    }
-                                    .padding()
-                                    .background(AppTheme.cardBackground.opacity(0.5))
-                                    .cornerRadius(16)
-                                    .padding(.horizontal)
-                                }
+                                PotTimelineChart(points: PotTimelinePoint.points(for: room), currencySymbol: currencySymbol)
                             }
-                            
-                            // Players List
-                            VStack(alignment: .leading, spacing: 16) {
-                                Text("Players (\(room.players.count))")
-                                    .font(.title3)
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal)
-                                
-                                ForEach(room.players) { player in
-                                    if room.status == "active" {
-                                        PlayerRow(
-                                            name: player.name,
-                                            detail: "\(player.buyInCount) buy-ins",
-                                            amount: "\(currencySymbol)\(String(format: "%.0f", player.totalBuyIn))",
-                                            isPositive: true
-                                        )
-                                    } else {
-                                        PlayerRow(
-                                            name: player.name,
-                                            detail: player.profitLoss >= 0 ? "Won" : "Lost",
-                                            amount: "\(currencySymbol)\(String(format: "%.0f", abs(player.profitLoss)))",
-                                            isPositive: player.profitLoss >= 0
-                                        )
-                                    }
-                                }
-                            }
-                            
-                            // Recent Timeline Feed
+
+                            GamePlayersList(
+                                players: GamePlayerRowData.rows(for: room),
+                                isActive: room.isActive,
+                                currencySymbol: currencySymbol
+                            )
+
                             if !room.buyInTimeline.isEmpty {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    Text("Live Feed")
-                                        .font(.title3.bold())
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal)
-                                    
-                                    ForEach(room.buyInTimeline.suffix(10).reversed()) { event in
-                                        HStack {
-                                            Image(systemName: event.isCashOut == true ? "arrow.down.right.circle.fill" : "dollarsign.circle.fill")
-                                                .foregroundStyle(event.isCashOut == true ? .orange : AppTheme.accent)
-                                            
-                                            VStack(alignment: .leading) {
-                                                HStack {
-                                                    Text(event.playerName)
-                                                        .foregroundStyle(.white)
-                                                        .fontWeight(.medium)
-                                                    
-                                                    if event.isCashOut == true {
-                                                        Text("Cashed Out")
-                                                            .font(.caption2)
-                                                            .foregroundStyle(.orange)
-                                                            .padding(.horizontal, 6)
-                                                            .padding(.vertical, 2)
-                                                            .background(Color.orange.opacity(0.15))
-                                                            .clipShape(Capsule())
-                                                    }
-                                                }
-                                                Text(eventSubtitle(event))
-                                                    .font(.caption)
-                                                    .foregroundStyle(.gray)
-                                            }
-                                            
-                                            Spacer()
-                                            
-                                            Text("\(event.isCashOut == true ? "-" : "+")\(currencySymbol)\(String(format: "%.0f", event.amount))")
-                                                .foregroundStyle(event.isCashOut == true ? .orange : AppTheme.accent)
-                                                .fontWeight(.bold)
-                                        }
-                                        .padding(.horizontal)
-                                        .padding(.vertical, 8)
-                                        .background(AppTheme.cardBackground.opacity(0.5))
-                                        .cornerRadius(12)
-                                        .padding(.horizontal)
-                                        .transition(.move(edge: .top).combined(with: .opacity))
-                                    }
-                                }
-                                .animation(.spring(response: 0.4), value: room.buyInTimeline.count)
-                            }
-                            
-                            // Keep a copy of a finished game on this phone
-                            if !room.isActive && room.hostId != firebaseService.currentUserId {
-                                Button {
-                                    saveToHistory(room)
-                                } label: {
-                                    Label(savedToHistory ? "Saved to History" : "Save to My History",
-                                          systemImage: savedToHistory ? "checkmark.circle.fill" : "tray.and.arrow.down")
-                                        .font(.headline)
-                                        .foregroundStyle(savedToHistory ? .green : AppTheme.accent)
-                                        .padding(.vertical, 12)
-                                        .padding(.horizontal, 24)
-                                        .background(Capsule().stroke(AppTheme.accent.opacity(0.4), lineWidth: 1.5))
-                                }
-                                .disabled(savedToHistory)
+                                RecentActivitiesFeed(events: ActivityEvent.events(for: room), currencySymbol: currencySymbol)
                             }
                         }
                         .padding(.bottom, 40)
@@ -333,11 +113,22 @@ struct ViewerGameView: View {
         }
         .sheet(isPresented: $showEndGame) {
             if let room = activeRoom {
-                RoomEndGameSheet(room: room, currencySymbol: currencySymbol)
+                RoomEndGameSheet(room: room, currencySymbol: currencySymbol) {
+                    awaitingSettlement = true
+                }
             }
         }
         .sheet(isPresented: $showMembers) {
             RoomMembersSheet()
+        }
+        .sheet(isPresented: $showInvite) {
+            if let room = activeRoom {
+                if let groupId = room.groupId {
+                    InviteSheet(code: groupId, kind: .group(name: groupName(for: groupId)))
+                } else {
+                    ShareRoomSheet(roomCode: room.roomCode)
+                }
+            }
         }
         .alert("Live Game", isPresented: .init(
             get: { actionError != nil },
@@ -357,6 +148,12 @@ struct ViewerGameView: View {
         .onReceive(firebaseService.$activeRoom) { room in
             activeRoom = room
             refreshSavedState()
+            if awaitingSettlement, let room, !room.isActive {
+                awaitingSettlement = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    showSettlement = true
+                }
+            }
         }
         .onReceive(firebaseService.$isAdmin) { admin in
             isAdmin = admin
@@ -369,92 +166,99 @@ struct ViewerGameView: View {
         }
         .onReceive(firebaseService.$actionError) { message in
             actionError = message
+            // An end-game the room rejected won't come back completed
+            if message != nil { awaitingSettlement = false }
         }
     }
-    
-    // MARK: - Admin controls
-    
-    private var adminBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "crown.fill")
-                Text("You're an admin of this game")
+
+    // MARK: - Header
+
+    private func statusLine(_ room: GameRoom) -> String {
+        GameScreenStatus.subtitle(
+            isShared: true,
+            isConnected: isLive,
+            isActive: room.isActive,
+            watching: GameScreenStatus.watchingCount(viewers, excluding: firebaseService.currentUserId)
+        )
+    }
+
+    private func headerMenu(_ room: GameRoom) -> some View {
+        Menu {
+            Button {
+                showInvite = true
+            } label: {
+                Label("Invite", systemImage: "person.badge.plus")
             }
-            .font(.caption.bold())
-            .foregroundStyle(AppTheme.accent)
-            
-            HStack(spacing: 10) {
-                adminButton("Buy-in", icon: "plus.circle.fill") { showBuyIn = true }
-                adminButton("Cash Out", icon: "arrow.down.right.circle.fill") { showCashOut = true }
-                adminButton("End", icon: "flag.checkered") { showEndGame = true }
-                adminButton("Admins", icon: "person.2.fill") { showMembers = true }
+
+            if isAdmin && room.supportsSharedControl {
+                Button {
+                    showMembers = true
+                } label: {
+                    Label("Players & Admins", systemImage: "person.2.badge.gearshape")
+                }
             }
+
+            ShareLink(
+                item: summaryText(room),
+                subject: Text("Poker Game Summary"),
+                message: Text("Check out our game results!")
+            ) {
+                Label("Share Summary", systemImage: "square.and.arrow.up")
+            }
+
+            if !room.isActive && room.hostId == firebaseService.currentUserId && room.supportsSharedControl {
+                Button {
+                    firebaseService.perform(.reopen)
+                } label: {
+                    Label("Re-open Game", systemImage: "arrow.uturn.backward")
+                }
+            }
+
+            if !room.isActive && room.hostId != firebaseService.currentUserId {
+                Button {
+                    saveToHistory(room)
+                } label: {
+                    Label(savedToHistory ? "Saved to History" : "Save to My History",
+                          systemImage: savedToHistory ? "checkmark.circle.fill" : "tray.and.arrow.down")
+                }
+                .disabled(savedToHistory)
+            }
+        } label: {
+            HeaderControls.menuLabel
         }
-        .padding(.horizontal)
-        .padding(.bottom, 8)
     }
-    
-    private func adminButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.title3)
-                Text(title)
-                    .font(.caption2.bold())
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .background(AppTheme.cardBackground)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12).stroke(AppTheme.accent.opacity(0.3), lineWidth: 1)
-            )
+
+    // MARK: - Helpers
+
+    /// Everything bought in, without subtracting cash-outs.
+    private func totalBuyIns(_ room: GameRoom) -> Double {
+        room.players.reduce(0) { $0 + $1.totalBuyIn }
+    }
+
+    private func groupName(for groupId: String) -> String {
+        if let group = firebaseService.activeGroup, group.groupId == groupId {
+            return group.name
         }
+        return firebaseService.userGroups.first(where: { $0.groupId == groupId })?.name ?? ""
     }
-    
-    // MARK: - Live helpers
-    
-    private var activeViewerCount: Int {
-        let now = Date()
-        return viewers.filter { $0.isActive(at: now) }.count
+
+    private func summaryText(_ room: GameRoom) -> String {
+        GameSummary.text(
+            date: room.createdAt,
+            isActive: room.isActive,
+            totalBuyIns: totalBuyIns(room),
+            players: GamePlayerRowData.rows(for: room),
+            currencySymbol: currencySymbol
+        )
     }
-    
-    private func liveLabel(_ room: GameRoom) -> String {
-        if !room.isActive { return "ENDED" }
-        return isLive ? "LIVE" : "RECONNECTING"
-    }
-    
-    private func liveColor(_ room: GameRoom) -> Color {
-        if !room.isActive { return .gray }
-        return isLive ? .green : .orange
-    }
-    
-    private func feedDescription(_ event: BuyInEvent) -> String {
-        let amount = "\(currencySymbol)\(String(format: "%.0f", event.amount))"
-        return event.isCashOut == true
-            ? "\(event.playerName) cashed out \(amount)"
-            : "\(event.playerName) bought in \(amount)"
-    }
-    
-    private func eventSubtitle(_ event: BuyInEvent) -> String {
-        let time = event.timestamp.formatted(date: .omitted, time: .shortened)
-        guard let recorder = event.recordedBy, !recorder.isEmpty else { return time }
-        return "\(time) · by \(recorder)"
-    }
-    
-    private func relativeTime(_ date: Date, now: Date) -> String {
-        if now.timeIntervalSince(date) < 60 { return "just now" }
-        return RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
-    }
-    
+
     // MARK: - History
-    
+
     private func refreshSavedState() {
         guard let room = activeRoom else { return }
         savedToHistory = RoomHistoryImporter.hasSaved(roomCode: room.roomCode, in: modelContext)
     }
-    
+
     private func saveToHistory(_ room: GameRoom) {
         let groupId = room.groupId ?? firebaseService.activeGroup?.groupId ?? "local"
         do {
@@ -468,63 +272,17 @@ struct ViewerGameView: View {
 
 // MARK: - Viewer Settlement Sheet
 
+/// Settlement of a live room, shown with the same sheet as the host's.
 struct ViewerSettlementSheet: View {
     let settlement: [SettlementEntry]
     let currencySymbol: String
-    @Environment(\.dismiss) private var dismiss
-    
+
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            
-            VStack(spacing: 24) {
-                Text("Settlement")
-                    .font(.title2.bold())
-                    .foregroundStyle(.white)
-                
-                ForEach(settlement) { entry in
-                    HStack {
-                        Text(entry.from)
-                            .foregroundStyle(.red)
-                            .fontWeight(.semibold)
-                        
-                        Image(systemName: "arrow.right")
-                            .foregroundStyle(.gray)
-                        
-                        Text(entry.to)
-                            .foregroundStyle(.green)
-                            .fontWeight(.semibold)
-                        
-                        Spacer()
-                        
-                        Text("\(currencySymbol)\(String(format: "%.0f", entry.amount))")
-                            .foregroundStyle(.white)
-                            .fontWeight(.bold)
-                    }
-                    .padding()
-                    .background(AppTheme.cardBackground)
-                    .cornerRadius(12)
-                    .padding(.horizontal)
-                }
-                
-                Spacer()
-                
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Done")
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(AppTheme.accent)
-                        )
-                }
-                .padding(.horizontal, 24)
-            }
-            .padding(.top, 24)
-        }
+        SettlementView(
+            transfers: settlement.map {
+                SettlementCalculator.Transfer(from: $0.from, to: $0.to, amount: $0.amount)
+            },
+            currencySymbol: currencySymbol
+        )
     }
 }

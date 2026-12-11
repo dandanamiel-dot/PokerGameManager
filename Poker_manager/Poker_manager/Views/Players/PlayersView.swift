@@ -30,37 +30,18 @@ struct PlayersView: View {
             AppTheme.background.ignoresSafeArea()
             
             VStack(spacing: 0) {
-                // MARK: - Header (matches GameSession style)
-                HStack {
-                    // Left spacer for balance
-                    Color.clear.frame(width: 44, height: 44)
-                    
-                    Spacer()
-                    
-                    Text("Players")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    
-                    Spacer()
-                    
-                    // Right: actions
-                    HStack(spacing: 0) {
-                        Menu {
-                            Button {
-                                showAddPlayer = true
-                            } label: {
-                                Label("Add Player", systemImage: "person.badge.plus")
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                                .foregroundStyle(AppTheme.accent)
-                                .padding()
-                        }
+                ScreenHeader(title: "Players") {
+                    Button {
+                        showAddPlayer = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .frame(width: 44)
+                    .accessibilityLabel("Add Player")
                 }
-                .padding(.horizontal)
-                .padding(.top, 16)
                     
                     // MARK: - Player List
                     if players.isEmpty {
@@ -91,20 +72,7 @@ struct PlayersView: View {
                                     NavigationLink(destination: PlayerDetailView(player: player, currencySymbol: currencySymbol)) {
                                         playerRow(player)
                                     }
-                                    .contextMenu {
-                                        Button {
-                                            playerToEdit = player
-                                        } label: {
-                                            Label("Edit Name", systemImage: "pencil")
-                                        }
-                                        
-                                        Button(role: .destructive) {
-                                            playerToDelete = player
-                                            showDeleteConfirmation = true
-                                        } label: {
-                                            Label("Delete Player", systemImage: "trash")
-                                        }
-                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -113,7 +81,7 @@ struct PlayersView: View {
                     }
             } // end VStack
         } // end ZStack
-        .navigationBarHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         } // end NavigationStack
         .sheet(isPresented: $showAddPlayer) {
             AddPlayerView(groupId: groupId)
@@ -121,9 +89,9 @@ struct PlayersView: View {
         .sheet(item: $playerToEdit) { player in
             EditPlayerSheet(player: player)
         }
-        .alert("Delete Player", isPresented: $showDeleteConfirmation) {
+        .alert("Remove Player", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) { }
-            Button("Delete", role: .destructive) {
+            Button("Remove", role: .destructive) {
                 if let player = playerToDelete {
                     deletePlayer(player)
                 }
@@ -179,7 +147,7 @@ struct PlayersView: View {
                     playerToDelete = player
                     showDeleteConfirmation = true
                 } label: {
-                    Label("Delete Player", systemImage: "trash")
+                    Label("Remove Player", systemImage: "person.badge.minus")
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -203,7 +171,7 @@ struct PlayersView: View {
                 try modelContext.save()
             } catch {
                 print("⚠️ SwiftData save error: \(error)")
-                saveErrorMessage = "Failed to delete player: \(error.localizedDescription)"
+                saveErrorMessage = "Failed to remove player: \(error.localizedDescription)"
             }
             playerToDelete = nil
         }

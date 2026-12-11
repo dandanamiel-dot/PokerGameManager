@@ -236,6 +236,13 @@ class FirebaseService: ObservableObject {
     /// Join a room by code. Works for viewers, co-admins, and a host
     /// reconnecting after the app restarted.
     func joinRoom(code: String, completion: @escaping (Result<GameRoom, Error>) -> Void) {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Fail fast: an empty or malformed code is never a room (and an
+        // empty or "/"-containing document path would crash Firestore)
+        guard RoomCode.isValid(code) else {
+            completion(.failure(FirebaseServiceError.roomNotFound))
+            return
+        }
         let docRef = db.collection("rooms").document(code)
         
         docRef.getDocument(as: GameRoom.self) { [weak self] result in
@@ -495,7 +502,14 @@ class FirebaseService: ObservableObject {
             completion(.failure(FirebaseServiceError.notAuthenticated))
             return
         }
-        
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        // Fail fast on anything that can't be a group code (an empty or
+        // "/"-containing document path would crash Firestore)
+        guard !code.isEmpty, code.count <= 20, !code.contains("/") else {
+            completion(.failure(FirebaseServiceError.groupNotFound))
+            return
+        }
+
         let docRef = db.collection("groups").document(code.uppercased())
         docRef.getDocument(as: PokerGroup.self) { [weak self] result in
             switch result {

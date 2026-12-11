@@ -199,98 +199,34 @@ struct CreateGroupView: View {
     // MARK: - Success View
     
     private func groupCreatedView(group: PokerGroup) -> some View {
-        VStack(spacing: 32) {
-            Spacer()
-            
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(.green)
-            
-            Text("Group Created!")
-                .font(.title.bold())
-                .foregroundStyle(.white)
-            
-            Text("Share this code with your friends")
-                .foregroundStyle(.gray)
-            
-            // Group Code Display
-            VStack(spacing: 12) {
-                Text(group.groupId)
-                    .font(.system(size: 40, weight: .bold, design: .monospaced))
-                    .foregroundStyle(AppTheme.accent)
-                    .kerning(4)
-                
-                Text(group.name)
-                    .font(.subheadline)
-                    .foregroundStyle(.gray)
-                
-                HStack(spacing: 6) {
-                    Text(group.currencySymbol)
-                        .font(.caption.bold())
-                    Text(group.currency)
-                        .font(.caption)
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 56))
+                        .foregroundStyle(.green)
+                    
+                    Text("Group Created!")
+                        .font(.title.bold())
+                        .foregroundStyle(.white)
+                    
+                    Text("Invite your friends with this code")
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
-                .foregroundStyle(AppTheme.accent.opacity(0.7))
-            }
-            .padding(24)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(Color.white.opacity(0.05))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20)
-                            .stroke(AppTheme.accent.opacity(0.3), lineWidth: 1)
-                    )
-            )
-            .padding(.horizontal, 24)
-            
-            // Action Buttons
-            HStack(spacing: 16) {
-                Button {
-                    UIPasteboard.general.string = group.groupId
-                } label: {
-                    HStack {
-                        Image(systemName: "doc.on.doc")
-                        Text("Copy")
-                    }
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.accent)
-                    .padding(.vertical, 12)
+                .padding(.top, 40)
+                
+                InviteCard(code: group.groupId, kind: .group(name: group.name))
                     .padding(.horizontal, 24)
-                    .background(
-                        Capsule()
-                            .stroke(AppTheme.accent, lineWidth: 1.5)
-                    )
-                }
                 
-                ShareLink(
-                    item: "Join my poker group \"\(group.name)\" using code: \(group.groupId)",
-                    subject: Text("Poker Group Invite"),
-                    message: Text("Join my poker group!")
-                ) {
-                    HStack {
-                        Image(systemName: "square.and.arrow.up")
-                        Text("Share")
+                AccentButton(title: "Go to Group", icon: "arrow.right") {
+                    if let callback = onGroupCreated {
+                        callback(group)
+                    } else {
+                        dismiss()
                     }
-                    .font(.headline)
-                    .foregroundStyle(.black)
-                    .padding(.vertical, 12)
-                    .padding(.horizontal, 24)
-                    .background(AppTheme.accent)
-                    .clipShape(Capsule())
                 }
+                .padding(.bottom, 40)
             }
-            
-            Spacer()
-            
-            AccentButton(title: "Go to Group", icon: "arrow.right") {
-                if let callback = onGroupCreated {
-                    callback(group)
-                } else {
-                    dismiss()
-                }
-            }
-            .padding(.bottom, 40)
         }
     }
     

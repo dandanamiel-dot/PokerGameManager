@@ -1,21 +1,27 @@
-
 import SwiftUI
 import SwiftData
 
 struct NewGameSheet: View {
     let groupId: String
+    let currencySymbol: String
     
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     
     @Query private var players: [Player]
     @State private var selectedPlayerIds: Set<UUID> = []
-    @State private var buyInAmount: String = "500" // Default buy-in
+    @State private var buyInAmount: String
     @State private var showAddPlayer = false
     @State private var saveErrorMessage: String?
     
-    init(groupId: String = "local") {
+    init(groupId: String = "local", currencySymbol: String = "₪", defaultBuyIn: Double? = nil) {
         self.groupId = groupId
+        self.currencySymbol = currencySymbol
+        if let defaultBuyIn, defaultBuyIn > 0 {
+            _buyInAmount = State(initialValue: String(format: "%.0f", defaultBuyIn))
+        } else {
+            _buyInAmount = State(initialValue: "500")
+        }
         let gId = groupId
         _players = Query(
             filter: #Predicate<Player> { $0.groupId == gId && $0.isArchived == false },
@@ -23,101 +29,123 @@ struct NewGameSheet: View {
         )
     }
     
+    /// Initial buy-in as a number; 0 when the field is empty or not a number.
+    private var initialAmount: Double {
+        let normalized = buyInAmount
+            .trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: ",", with: ".")
+        return Double(normalized) ?? 0
+    }
+    
+    private var canStart: Bool {
+        selectedPlayerIds.count >= 2 && initialAmount > 0
+    }
+    
+    private var startHint: String? {
+        if players.isEmpty {
+            return "Add players with the + button to start"
+        }
+        if selectedPlayerIds.isEmpty {
+            return "Select at least 2 players to start"
+        }
+        if selectedPlayerIds.count < 2 {
+            return "Need one more player — select at least 2"
+        }
+        if initialAmount <= 0 {
+            return "Enter an initial buy-in above 0"
+        }
+        return nil
+    }
+    
     var body: some View {
-        NavigationView {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
+        VStack(spacing: 24) {
+            // Initial Buy-In
+            VStack(alignment: .leading) {
+                Text("Initial Buy-In")
+                    .foregroundStyle(AppTheme.textSecondary)
                 
-                VStack(spacing: 24) {
-                    Text("New Game Session")
-                        .font(.title2)
-                        .fontWeight(.bold)
+                HStack(spacing: 8) {
+                    Text(currencySymbol)
+                        .font(.title3.bold())
+                        .foregroundStyle(AppTheme.accent)
+                    TextField("Amount", text: $buyInAmount)
+                        .keyboardType(.decimalPad)
                         .foregroundStyle(.white)
-                        .padding(.top)
-                    
-                    // Default Buy-In
-                    VStack(alignment: .leading) {
-                        Text("Initial Buy-In")
-                            .foregroundStyle(AppTheme.textSecondary)
-                        
-                        TextField("Amount", text: $buyInAmount)
-                            .keyboardType(.numberPad)
-                            .padding()
-                            .background(AppTheme.cardBackground)
-                            .cornerRadius(12)
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.horizontal)
-                    
-                    // Player Selection
-                    VStack(alignment: .leading) {
-                        HStack {
-                            Text("Select Players")
-                                .foregroundStyle(AppTheme.textSecondary)
-                            Spacer()
-                            Button {
-                                showAddPlayer = true
-                            } label: {
-                                Image(systemName: "person.badge.plus")
-                                    .foregroundStyle(AppTheme.accent)
-                            }
-                        }
-                        .padding(.horizontal)
-                        
-                        ScrollView {
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                                ForEach(players) { player in
-                                    Button {
-                                        if selectedPlayerIds.contains(player.id) {
-                                            selectedPlayerIds.remove(player.id)
-                                        } else {
-                                            selectedPlayerIds.insert(player.id)
-                                        }
-                                    } label: {
-                                        VStack {
-                                            Image(systemName: player.avatar)
-                                                .font(.largeTitle)
-                                                .foregroundStyle(selectedPlayerIds.contains(player.id) ? AppTheme.accent : .gray)
-                                            Text(player.name)
-                                                .font(.caption)
-                                                .foregroundStyle(.white)
-                                        }
-                                        .padding()
-                                        .frame(maxWidth: .infinity)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 12)
-                                                .fill(selectedPlayerIds.contains(player.id) ? AppTheme.accent.opacity(0.1) : AppTheme.cardBackground)
-                                                .stroke(selectedPlayerIds.contains(player.id) ? AppTheme.accent : Color.clear, lineWidth: 2)
-                                        )
-                                    }
-                                }
-                            }
-                            .padding()
-                        }
-                    }
-                    
+                }
+                .padding()
+                .background(AppTheme.cardBackground)
+                .cornerRadius(12)
+            }
+            .padding(.horizontal)
+            .padding(.top)
+            
+            // Player Selection
+            VStack(alignment: .leading) {
+                HStack {
+                    Text("Select Players")
+                        .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
-                    
-                    // #12 Min 2 player hint
-                    if selectedPlayerIds.count < 2 && !players.isEmpty {
-                        Text(selectedPlayerIds.isEmpty ? "Select at least 2 players to start" : "Need one more player — select at least 2")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .transition(.opacity)
+                    Button {
+                        showAddPlayer = true
+                    } label: {
+                        Image(systemName: "person.badge.plus")
+                            .foregroundStyle(AppTheme.accent)
                     }
-                    
-                    AccentButton(title: "Start Game") {
-                        startGame()
+                    .accessibilityLabel("Add Player")
+                }
+                .padding(.horizontal)
+                
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
+                        ForEach(players) { player in
+                            Button {
+                                if selectedPlayerIds.contains(player.id) {
+                                    selectedPlayerIds.remove(player.id)
+                                } else {
+                                    selectedPlayerIds.insert(player.id)
+                                }
+                            } label: {
+                                VStack {
+                                    Image(systemName: player.avatar)
+                                        .font(.largeTitle)
+                                        .foregroundStyle(selectedPlayerIds.contains(player.id) ? AppTheme.accent : .gray)
+                                    Text(player.name)
+                                        .font(.caption)
+                                        .foregroundStyle(.white)
+                                }
+                                .padding()
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(selectedPlayerIds.contains(player.id) ? AppTheme.accent.opacity(0.1) : AppTheme.cardBackground)
+                                        .stroke(selectedPlayerIds.contains(player.id) ? AppTheme.accent : Color.clear, lineWidth: 2)
+                                )
+                            }
+                        }
                     }
-                    .disabled(selectedPlayerIds.count < 2)
-                    .opacity(selectedPlayerIds.count < 2 ? 0.5 : 1)
-                    .padding(.bottom)
+                    .padding()
                 }
             }
-            .navigationTitle("")
-            .navigationBarHidden(true)
+            
+            Spacer()
+            
+            // #12 What is still missing before the game can start
+            if let hint = startHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .transition(.opacity)
+            }
+            
+            AccentButton(title: "Start Game", icon: "suit.spade.fill") {
+                startGame()
+            }
+            .disabled(!canStart)
+            .opacity(canStart ? 1 : 0.5)
+            .padding(.bottom)
         }
+        .appSheet(title: "New Game")
         .sheet(isPresented: $showAddPlayer) {
             AddPlayerView(groupId: groupId)
         }
@@ -132,15 +160,14 @@ struct NewGameSheet: View {
     } // end var body
     
     private func startGame() {
-        let game = GameSession(groupId: groupId)
-        let initialAmount = Double(buyInAmount) ?? 0
+        let amount = initialAmount
+        guard selectedPlayerIds.count >= 2, amount > 0 else { return }
         
+        let game = GameSession(groupId: groupId)
         let selected = players.filter { selectedPlayerIds.contains($0.id) }
         for player in selected {
             let session = PlayerSession(player: player)
-            if initialAmount > 0 {
-                session.addBuyIn(amount: initialAmount)
-            }
+            session.addBuyIn(amount: amount)
             game.playerSessions.append(session)
         }
         
@@ -170,65 +197,47 @@ struct AddPlayerView: View {
         self.groupId = groupId
     }
     
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespaces)
+    }
+    
     var body: some View {
-        NavigationView {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
+        VStack(spacing: 24) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: 50))
+                .foregroundStyle(AppTheme.accent)
+                .padding(.top, 20)
+            
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Player Name")
+                    .font(.caption)
+                    .foregroundStyle(.gray)
                 
-                VStack(spacing: 24) {
-                    Image(systemName: "person.crop.circle.badge.plus")
-                        .font(.system(size: 50))
-                        .foregroundStyle(AppTheme.accent)
-                        .padding(.top, 20)
-                    
-                    Text("Add New Player")
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                    
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Player Name")
-                            .font(.caption)
-                            .foregroundStyle(.gray)
-                        
-                        TextField("e.g. Alex", text: $name)
-                            .foregroundStyle(.white)
-                            .padding()
-                            .background(Color.white.opacity(0.08))
-                            .cornerRadius(12)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .stroke(AppTheme.accent.opacity(0.3), lineWidth: 1)
-                            )
-                            .focused($nameFieldFocused)
+                TextField("e.g. Alex", text: $name)
+                    .foregroundStyle(.white)
+                    .padding()
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(AppTheme.accent.opacity(0.3), lineWidth: 1)
+                    )
+                    .focused($nameFieldFocused)
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if !trimmedName.isEmpty { savePlayer() }
                     }
-                    .padding(.horizontal, 24)
-                    
-                    AccentButton(title: "Save Player", icon: "checkmark") {
-                        let player = Player(name: name.trimmingCharacters(in: .whitespaces), groupId: groupId)
-                        modelContext.insert(player)
-                        do {
-                            try modelContext.save()
-                            dismiss()
-                        } catch {
-                            print("⚠️ SwiftData save error: \(error)")
-                            saveErrorMessage = "Failed to save player: \(error.localizedDescription)"
-                        }
-                    }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .opacity(name.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-                    
-                    Spacer()
-                }
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white)
-                }
-            }
+            .padding(.horizontal, 24)
+            
+            Spacer()
         }
+        .appSheet(
+            title: "Add Player",
+            actionTitle: "Save",
+            actionEnabled: !trimmedName.isEmpty,
+            action: savePlayer
+        )
         .onAppear {
             nameFieldFocused = true
         }
@@ -239,6 +248,19 @@ struct AddPlayerView: View {
             Button("OK", role: .cancel) { }
         } message: {
             Text(saveErrorMessage ?? "")
+        }
+    }
+    
+    private func savePlayer() {
+        guard !trimmedName.isEmpty else { return }
+        let player = Player(name: trimmedName, groupId: groupId)
+        modelContext.insert(player)
+        do {
+            try modelContext.save()
+            dismiss()
+        } catch {
+            print("⚠️ SwiftData save error: \(error)")
+            saveErrorMessage = "Failed to save player: \(error.localizedDescription)"
         }
     }
 }

@@ -6,7 +6,7 @@ struct FloatingTabBar: View {
     
     let tabs = [
         (icon: "house.fill", title: "Home"),
-        (icon: "gamecontroller.fill", title: "Game"),
+        (icon: "suit.spade.fill", title: "Live"),
         (icon: "clock.fill", title: "History"),
         (icon: "person.2.fill", title: "Players")
     ]

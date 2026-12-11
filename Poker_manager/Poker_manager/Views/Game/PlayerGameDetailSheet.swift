@@ -6,8 +6,6 @@ struct PlayerGameDetailSheet: View {
     let playerSession: PlayerSession
     let currencySymbol: String
     
-    @Environment(\.dismiss) private var dismiss
-    
     // MARK: - Computed props
     private var playerName: String {
         playerSession.player?.name ?? "Unknown"
@@ -32,39 +30,28 @@ struct PlayerGameDetailSheet: View {
 
     // MARK: - Body
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            
-            VStack(spacing: 0) {
-                // MARK: Handle bar
-                Capsule()
-                    .fill(Color.white.opacity(0.2))
-                    .frame(width: 40, height: 4)
-                    .padding(.top, 12)
+        ScrollView {
+            VStack(spacing: 20) {
+                // MARK: - Header card
+                headerCard
                 
-                ScrollView {
-                    VStack(spacing: 20) {
-                        // MARK: - Header card
-                        headerCard
-                        
-                        // MARK: - Stats row
-                        statsRow
-                        
-                        // MARK: - Buy-in timeline chart (only if > 1 buy-in)
-                        if sortedBuyIns.count > 1 {
-                            buyInSparkline
-                        }
-                        
-                        // MARK: - Buy-in activity list
-                        activityList
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 40)
+                // MARK: - Stats row
+                statsRow
+                
+                // MARK: - Buy-in timeline chart (only if > 1 buy-in)
+                if sortedBuyIns.count > 1 {
+                    buyInSparkline
                 }
+                
+                // MARK: - Buy-in activity list
+                activityList
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 40)
         }
+        .appSheet(title: playerName, cancelTitle: "Done")
         .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.hidden)
+        .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
         .presentationBackground(AppTheme.background)
     }

@@ -36,18 +36,7 @@ struct HistoryView: View {
             AppTheme.background.ignoresSafeArea()
             
             VStack(spacing: 0) {
-                // Header — matches GameSession style
-                HStack {
-                    Color.clear.frame(width: 44, height: 44)
-                    Spacer()
-                    Text("History")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Color.clear.frame(width: 44, height: 44)
-                }
-                .padding(.horizontal)
-                .padding(.top, 16)
+                ScreenHeader(title: "History")
                                 
                 ScrollView {
                     VStack(spacing: 24) {
@@ -130,6 +119,7 @@ struct HistoryView: View {
                                         }
                                         .padding()
                                     }
+                                    .padding(.horizontal)
                                 }
                             }
                         }
@@ -166,50 +156,18 @@ struct HistoryView: View {
                             }
                             
                             ForEach(completedGames) { game in
-                                GlowCard {
-                                    HStack {
-                                        VStack(alignment: .leading) {
-                                            Text(game.date.formatted(date: .abbreviated, time: .shortened))
-                                                .foregroundStyle(.white)
-                                                .fontWeight(.medium)
-                                            Text("\(game.playerCount) Players")
-                                                .foregroundStyle(AppTheme.textSecondary)
-                                                .font(.caption)
-                                        }
-                                        Spacer()
-                                        Text("\(currencySymbol)\(String(format: "%.0f", game.totalPot))")
-                                            .foregroundStyle(AppTheme.accent)
-                                            .fontWeight(.bold)
-                                        
-                                        Image(systemName: "chevron.right")
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                            .font(.caption)
-                                    }
-                                    .padding()
-                                }
-                                .contextMenu {
-                                    Button {
-                                        gameToEdit = game
-                                    } label: {
-                                        Label("Edit Details", systemImage: "pencil")
-                                    }
-                                    
-                                    Button {
-                                        reopenGame(game)
-                                    } label: {
-                                        Label("Re-open Game", systemImage: "arrow.uturn.backward")
-                                    }
-                                    
-                                    Button(role: .destructive) {
+                                GameRowView(
+                                    game: game,
+                                    currencySymbol: currencySymbol,
+                                    onOpen: { selectedGame = game },
+                                    onEdit: { gameToEdit = game },
+                                    onReopen: { reopenGame(game) },
+                                    onDelete: {
                                         gameToDelete = game
                                         showDeleteGameAlert = true
-                                    } label: {
-                                        Label("Delete Game", systemImage: "trash")
                                     }
-                                }
-                                .onTapGesture {
-                                    selectedGame = game
-                                }
+                                )
+                                .padding(.horizontal)
                             }
                         }
                     }

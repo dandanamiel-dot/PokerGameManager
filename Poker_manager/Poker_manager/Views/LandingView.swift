@@ -6,7 +6,7 @@ struct LandingView: View {
     @State private var userGroups: [PokerGroup] = []
     
     @State private var showCreateGroup = false
-    @State private var showJoinGroup = false
+    @State private var showJoin = false
     @State private var navigateToQuickStart = false
     @State private var selectedGroup: PokerGroup?
     @State private var appearAnimation = false
@@ -150,15 +150,15 @@ struct LandingView: View {
                             showCreateGroup = true
                         }
                         
-                        // Join Group
+                        // Join a group or a live game
                         optionCard(
                             icon: "person.badge.plus",
-                            title: "Join Group",
-                            subtitle: "Enter a group code to join your\nfriends' existing poker group.",
+                            title: "Join",
+                            subtitle: "Enter a group code or a game code.",
                             accentColor: Color(hex: "60A5FA"),
                             delay: 0.2
                         ) {
-                            showJoinGroup = true
+                            showJoin = true
                         }
                         
                         // Quick Start
@@ -200,16 +200,27 @@ struct LandingView: View {
                 }
             }
         }
-        .sheet(isPresented: $showJoinGroup) {
-            JoinGroupView { group in
-                firebaseService.activeGroup = group
-                showJoinGroup = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    withAnimation(.spring(response: 0.4)) {
-                        selectedGroup = group
+        .sheet(isPresented: $showJoin) {
+            JoinView(
+                onGroupJoined: { group in
+                    firebaseService.activeGroup = group
+                    showJoin = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        withAnimation(.spring(response: 0.4)) {
+                            selectedGroup = group
+                        }
+                    }
+                },
+                onGameJoined: {
+                    // No group: open Quick Start, whose Game tab shows the watched game
+                    showJoin = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        withAnimation(.spring(response: 0.4)) {
+                            navigateToQuickStart = true
+                        }
                     }
                 }
-            }
+            )
         }
     }
     
