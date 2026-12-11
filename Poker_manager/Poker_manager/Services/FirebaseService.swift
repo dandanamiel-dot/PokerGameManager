@@ -12,6 +12,8 @@ class FirebaseService: ObservableObject {
     // MARK: - Published State
     @Published var currentUserId: String?
     @Published var isAuthenticated = false
+    /// The account is backed up with Sign in with Apple (see FirebaseService+Apple)
+    @Published var isAppleLinked = false
     @Published var activeRoom: GameRoom?
     @Published var roomCode: String?
     @Published var isHost = false
@@ -54,6 +56,7 @@ class FirebaseService: ObservableObject {
         if let user = Auth.auth().currentUser {
             self.currentUserId = user.uid
             self.isAuthenticated = true
+            refreshAppleLinkState()
             return
         }
         
@@ -62,6 +65,7 @@ class FirebaseService: ObservableObject {
                 if let user = result?.user {
                     self?.currentUserId = user.uid
                     self?.isAuthenticated = true
+                    self?.refreshAppleLinkState()
                     // Screens that asked for groups before sign-in finished got nothing
                     self?.loadUserGroups()
                 } else {
@@ -703,8 +707,8 @@ class FirebaseService: ObservableObject {
             }
     }
     
-    /// Stop group listener
-    private func stopGroupListener() {
+    /// Stop group listener (also used when switching accounts)
+    func stopGroupListener() {
         groupListener?.remove()
         groupListener = nil
     }

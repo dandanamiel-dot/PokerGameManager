@@ -31,7 +31,8 @@ nonisolated enum JoinCode: Equatable {
 
     /// Reads a code from what the user typed or pasted: the bare code
     /// ("a3f-29x", "123 456"), an invite message ("... Code: A3F29X"), or a
-    /// link ("allinpoker://join/A3F29X"). Returns nil if no code is found.
+    /// link ("allinpoker://join/A3F29X", "https://.../join/?c=A3F29X").
+    /// Returns nil if no code is found.
     static func parse(_ text: String) -> JoinCode? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -42,7 +43,15 @@ nonisolated enum JoinCode: Equatable {
             return code
         }
 
-        // 2. A link: the code is the last path component
+        // 2a. A link anywhere in the text: the "c" (or "code") query
+        // parameter, else the last path component
+        for word in trimmed.split(whereSeparator: { $0.isWhitespace }) where word.contains("://") {
+            if let code = codeInLink(String(word)) {
+                return code
+            }
+        }
+
+        // 2b. A link: the code is the last path component
         if trimmed.contains("://"), let lastComponent = trimmed.split(separator: "/").last {
             let path = lastComponent.split(whereSeparator: { $0 == "?" || $0 == "#" }).first
             if let path, let code = classify(String(path).uppercased()) {
@@ -88,6 +97,26 @@ nonisolated enum JoinCode: Equatable {
 
     // MARK: - Helpers
 
+    /// The code in one link, from its "c"/"code" query parameter or its last
+    /// path component. Trailing punctuation (from a message) is ignored.
+    private static func codeInLink(_ link: String) -> JoinCode? {
+        guard let components = URLComponents(string: link) else { return nil }
+        let queryNames: Set<String> = ["c", "code"]
+        if let value = components.queryItems?.first(where: { queryNames.contains($0.name.lowercased()) })?.value {
+            let compact = String(value.filter(isAlphanumeric)).uppercased()
+            if let code = classify(compact) {
+                return code
+            }
+        }
+        if let last = components.path.split(separator: "/").last {
+            let compact = String(last.filter(isAlphanumeric)).uppercased()
+            if let code = classify(compact) {
+                return code
+            }
+        }
+        return nil
+    }
+
     private static func isDigit(_ character: Character) -> Bool {
         character.isASCII && character.isNumber
     }
@@ -132,5 +161,49 @@ nonisolated enum JoinCode: Equatable {
             found.append(code)
         }
         return found
+    }
+}
+
+/// Invite links for a group or game code.
+///
+/// - Shared link: `https://dandanamiel-dot.github.io/join/?c=CODE`. It is
+///   tappable in every messenger; the web page opens the app through the
+///   custom scheme (or shows the code if the app isn't installed).
+/// - App link: `allinpoker://join/CODE`, which the app handles directly.
+nonisolated enum InviteLink {
+    static let appScheme = "allinpoker"
+    static let webHost = "dandanamiel-dot.github.io"
+    static let webPath = "/join/"
+
+    /// The link to share (and put in QR codes).
+    static func webURL(for code: String) -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = webHost
+        components.path = webPath
+        components.queryItems = [URLQueryItem(name: "c", value: code)]
+        // Every part is fixed or a plain code, so this always succeeds
+        return components.url ?? URL(string: "https://\(webHost)\(webPath)")!
+    }
+
+    /// The link that opens the app directly.
+    static func appURL(for code: String) -> URL {
+        URL(string: "\(appScheme)://join/\(code)") ?? URL(string: "\(appScheme)://join")!
+    }
+
+    /// The code in a link the app was opened with, or nil if the link isn't
+    /// an invite link.
+    static func code(from url: URL) -> JoinCode? {
+        guard let scheme = url.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case appScheme:
+            return JoinCode.parse(url.absoluteString)
+        case "https", "http":
+            guard url.host?.lowercased() == webHost,
+                  url.path.lowercased().hasPrefix("/join") else { return nil }
+            return JoinCode.parse(url.absoluteString)
+        default:
+            return nil
+        }
     }
 }

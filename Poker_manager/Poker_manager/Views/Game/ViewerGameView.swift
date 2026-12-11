@@ -262,7 +262,10 @@ struct ViewerGameView: View {
     private func saveToHistory(_ room: GameRoom) {
         let groupId = room.groupId ?? firebaseService.activeGroup?.groupId ?? "local"
         do {
-            try RoomHistoryImporter.save(room, groupId: groupId, in: modelContext)
+            if let saved = try RoomHistoryImporter.save(room, groupId: groupId, in: modelContext) {
+                // Shares it with the group unless the host already has
+                GroupHistorySync.shared.upload(saved, context: modelContext, isEdit: false)
+            }
             savedToHistory = true
         } catch {
             firebaseService.actionError = "Couldn't save this game: \(error.localizedDescription)"

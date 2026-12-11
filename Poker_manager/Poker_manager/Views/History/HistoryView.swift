@@ -195,6 +195,7 @@ struct HistoryView: View {
     }
     
     private func deleteGame(_ game: GameSession) {
+        GroupHistorySync.shared.markDeleted(game)
         withAnimation {
             modelContext.delete(game)
         }

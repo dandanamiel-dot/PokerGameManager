@@ -125,6 +125,14 @@ struct GroupSettingsSheet: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
+                
+                // Account backup (Sign in with Apple)
+                AccountBackupCard(cornerRadius: 14) {
+                    // Restored a different account: this group was the old account's
+                    dismiss()
+                    notifyGroupGone()
+                }
+                .padding(.horizontal, 24)
             }
             .padding(.vertical, 20)
         }

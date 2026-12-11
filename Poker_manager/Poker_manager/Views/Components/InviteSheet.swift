@@ -4,7 +4,7 @@ import CoreImage.CIFilterBuiltins
 
 // One way to invite people, used everywhere a code is shared:
 // - `InviteButton`: compact "Invite" capsule that opens `InviteSheet`
-// - `InviteSheet`: the code, a QR code, Copy and Share
+// - `InviteSheet`: the code, a QR code of the invite link, Copy and Share
 // - `InviteCard`: the sheet's content, for embedding (e.g. after creating a group)
 
 struct InviteSheet: View {
@@ -70,12 +70,13 @@ struct InviteCard: View {
                 }
             }
 
-            QRCodeImage(text: code)
+            // Scanning opens the invite page, which opens the app on this code
+            QRCodeImage(text: inviteURL.absoluteString)
                 .frame(width: 180, height: 180)
                 .padding(14)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: 16))
-                .accessibilityLabel("QR code for \(code)")
+                .accessibilityLabel("QR code with the invite link for \(code)")
 
             HStack(spacing: 12) {
                 Button {
@@ -112,7 +113,7 @@ struct InviteCard: View {
                 }
             }
 
-            Text("Friends enter this code under Join on the start screen.")
+            Text("Friends tap the link or scan the QR code, or enter this code under Join on the start screen.")
                 .font(.footnote)
                 .foregroundStyle(AppTheme.textSecondary)
                 .multilineTextAlignment(.center)
@@ -155,16 +156,23 @@ struct InviteCard: View {
         InviteCard.shareText(code: code, kind: kind)
     }
 
-    /// The message sent with the Share button.
+    private var inviteURL: URL {
+        InviteLink.webURL(for: code)
+    }
+
+    /// The message sent with the Share button. The https link is tappable in
+    /// any messenger (custom-scheme links often aren't); the web page opens
+    /// the app. The code follows for typing it in by hand.
     static func shareText(code: String, kind: InviteSheet.Kind) -> String {
+        let link = InviteLink.webURL(for: code).absoluteString
         switch kind {
         case .group(let name):
             if name.isEmpty {
-                return "Join my poker group on All-In Poker Manager. Code: \(code)"
+                return "Join my poker group on All-In Poker Manager: \(link) (code \(code))"
             }
-            return "Join my poker group \"\(name)\" on All-In Poker Manager. Code: \(code)"
+            return "Join my poker group \"\(name)\" on All-In Poker Manager: \(link) (code \(code))"
         case .game:
-            return "Watch my poker game live on All-In Poker Manager. Game code: \(code)"
+            return "Watch my poker game live on All-In Poker Manager: \(link) (game code \(code))"
         }
     }
 }

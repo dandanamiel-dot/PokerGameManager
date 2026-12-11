@@ -97,6 +97,47 @@ final class JoinCodeTests: XCTestCase {
         XCTAssertEqual(JoinCode.parse("https://example.com/join/a3f29x?ref=share"), .group("A3F29X"))
     }
 
+    func testWebInviteLinks() {
+        XCTAssertEqual(JoinCode.parse("https://dandanamiel-dot.github.io/join/?c=A3F29X"), .group("A3F29X"))
+        XCTAssertEqual(JoinCode.parse("https://dandanamiel-dot.github.io/join/?c=a3f29x"), .group("A3F29X"))
+        XCTAssertEqual(JoinCode.parse("https://dandanamiel-dot.github.io/join/?c=123456"), .game("123456"))
+        XCTAssertEqual(JoinCode.parse("https://dandanamiel-dot.github.io/join?code=A3F29X&x=1"), .group("A3F29X"))
+        XCTAssertEqual(JoinCode.parse("allinpoker://join?c=A3F29X"), .group("A3F29X"))
+    }
+
+    func testInviteMessageWithWebLink() {
+        let group = "Join my poker group \"Friday Night\" on All-In Poker Manager: https://dandanamiel-dot.github.io/join/?c=A3F29X (code A3F29X)"
+        XCTAssertEqual(JoinCode.parse(group), .group("A3F29X"))
+        let game = "Watch my poker game live on All-In Poker Manager: https://dandanamiel-dot.github.io/join/?c=123456 (game code 123456)"
+        XCTAssertEqual(JoinCode.parse(game), .game("123456"))
+    }
+
+    func testLinkFollowedByPunctuation() {
+        XCTAssertEqual(JoinCode.parse("Join here: https://dandanamiel-dot.github.io/join/?c=A3F29X."), .group("A3F29X"))
+    }
+
+    // MARK: - Invite links
+
+    func testInviteLinkURLs() {
+        XCTAssertEqual(InviteLink.webURL(for: "A3F29X").absoluteString, "https://dandanamiel-dot.github.io/join/?c=A3F29X")
+        XCTAssertEqual(InviteLink.appURL(for: "123456").absoluteString, "allinpoker://join/123456")
+    }
+
+    func testInviteLinkRoundTrip() {
+        XCTAssertEqual(InviteLink.code(from: InviteLink.webURL(for: "A3F29X")), .group("A3F29X"))
+        XCTAssertEqual(InviteLink.code(from: InviteLink.appURL(for: "A3F29X")), .group("A3F29X"))
+        XCTAssertEqual(InviteLink.code(from: InviteLink.webURL(for: "123456")), .game("123456"))
+    }
+
+    func testOpenedURLs() {
+        XCTAssertEqual(InviteLink.code(from: URL(string: "allinpoker://join/A3F29X")!), .group("A3F29X"))
+        XCTAssertEqual(InviteLink.code(from: URL(string: "ALLINPOKER://join/a3f29x")!), .group("A3F29X"))
+        XCTAssertNil(InviteLink.code(from: URL(string: "allinpoker://join/")!))
+        XCTAssertNil(InviteLink.code(from: URL(string: "https://example.com/join/?c=A3F29X")!))
+        XCTAssertNil(InviteLink.code(from: URL(string: "https://dandanamiel-dot.github.io/other/?c=A3F29X")!))
+        XCTAssertNil(InviteLink.code(from: URL(string: "otherapp://join/A3F29X")!))
+    }
+
     func testRoomWithSpacedDigits() {
         XCTAssertEqual(JoinCode.parse("Room 123 456"), .game("123456"))
         XCTAssertEqual(JoinCode.parse("Room #12-34-56"), .game("123456"))

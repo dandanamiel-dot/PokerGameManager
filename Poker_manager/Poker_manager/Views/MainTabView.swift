@@ -49,6 +49,14 @@ struct MainTabView: View {
         }
         .onAppear {
             syncGroupMembersToPlayers()
+            startHistorySync()
+        }
+        .onDisappear {
+            GroupHistorySync.shared.stop(groupId: groupId)
+        }
+        .onChange(of: groupId) { oldGroupId, _ in
+            GroupHistorySync.shared.stop(groupId: oldGroupId)
+            startHistorySync()
         }
         .onReceive(firebaseService.$activeGroup) { newGroup in
             // Only sync when the group ID actually changes to avoid spurious SwiftData mutations
@@ -56,7 +64,14 @@ struct MainTabView: View {
             guard newGroupId != lastSyncedGroupId else { return }
             lastSyncedGroupId = newGroupId
             syncGroupMembersToPlayers()
+            startHistorySync()
         }
+    }
+    
+    /// Share finished games with the rest of the group (real groups only).
+    private func startHistorySync() {
+        guard GroupHistorySync.isShared(groupId) else { return }
+        GroupHistorySync.shared.start(groupId: groupId, modelContext: modelContext)
     }
     
     /// Creates local SwiftData Player records for each group member

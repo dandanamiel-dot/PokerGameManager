@@ -90,6 +90,7 @@ class GameViewModel: ObservableObject {
         activeSession.status = .completed
         activeSession.endedAt = Date()
         saveContext()
+        GroupHistorySync.shared.upload(activeSession, context: modelContext)
         
         var finalCashOuts: [String: Double] = [:]
         for ps in activeSession.playerSessions where ps.cashOutTime == nil {
@@ -191,6 +192,10 @@ class GameViewModel: ObservableObject {
         if changed {
             saveContext()
             objectWillChange.send()
+            if activeSession.status == .completed {
+                // A co-admin ended (or changed) the game on their phone
+                GroupHistorySync.shared.upload(activeSession, context: modelContext)
+            }
         }
     }
     
