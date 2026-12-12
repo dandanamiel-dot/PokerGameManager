@@ -1,17 +1,61 @@
 
 import SwiftUI
+import SwiftData
+import UIKit
 
 struct LandingView: View {
     let firebaseService = FirebaseService.shared
+    @Environment(\.modelContext) private var modelContext
+    /// Shown when the open group was deleted or you were removed from it
+    @State private var lostGroup: LostGroupNotice?
     @State private var userGroups: [PokerGroup] = []
     
     @State private var showCreateGroup = false
-    @State private var showJoinGroup = false
+    @State private var showJoin = false
     @State private var navigateToQuickStart = false
     @State private var selectedGroup: PokerGroup?
     @State private var appearAnimation = false
+    /// Join sheet opened by an invite link (shown over any screen)
+    @State private var linkJoin: LinkJoin?
+    /// Account the screens were opened with, to notice a restored account
+    @State private var knownUserId: String?
     
     var body: some View {
+        screen
+            .sheet(item: $linkJoin) { link in
+                linkJoinSheet(code: link.code)
+            }
+            .onReceive(PendingJoin.shared.$code) { code in
+                openLinkJoin(code)
+            }
+            .onReceive(firebaseService.$currentUserId) { uid in
+                accountChanged(to: uid)
+            }
+            .onReceive(firebaseService.$lostGroupNotice) { notice in
+                guard let notice else { return }
+                firebaseService.lostGroupNotice = nil
+                if notice.wasDeleted {
+                    LocalGroupData.moveToQuickStart(groupId: notice.groupId, in: modelContext)
+                }
+                if selectedGroup?.groupId == notice.groupId {
+                    withAnimation(.spring(response: 0.4)) {
+                        selectedGroup = nil
+                    }
+                }
+                lostGroup = notice
+            }
+            .alert(
+                lostGroup?.wasDeleted == true ? "Group Deleted" : "Removed from Group",
+                isPresented: .init(get: { lostGroup != nil }, set: { if !$0 { lostGroup = nil } })
+            ) {
+                Button("OK", role: .cancel) { lostGroup = nil }
+            } message: {
+                Text(lostGroup?.message ?? "")
+            }
+    }
+    
+    @ViewBuilder
+    private var screen: some View {
         if navigateToQuickStart {
             MainTabView(group: nil) {
                 withAnimation(.spring(response: 0.4)) {
@@ -25,6 +69,8 @@ struct LandingView: View {
                     firebaseService.activeGroup = nil
                 }
             }
+            // A different group (e.g. joined from a link) gets fresh screens
+            .id(group.groupId)
         } else {
             landingContent
         }
@@ -150,15 +196,15 @@ struct LandingView: View {
                             showCreateGroup = true
                         }
                         
-                        // Join Group
+                        // Join a group or a live game
                         optionCard(
                             icon: "person.badge.plus",
-                            title: "Join Group",
-                            subtitle: "Enter a group code to join your\nfriends' existing poker group.",
+                            title: "Join",
+                            subtitle: "Enter a group code or a game code.",
                             accentColor: Color(hex: "60A5FA"),
                             delay: 0.2
                         ) {
-                            showJoinGroup = true
+                            showJoin = true
                         }
                         
                         // Quick Start
@@ -175,6 +221,14 @@ struct LandingView: View {
                         }
                     }
                     .padding(.horizontal, 20)
+                    
+                    // MARK: - Account
+                    
+                    AccountBackupCard(cornerRadius: 18)
+                        .padding(.horizontal, 20)
+                        .opacity(appearAnimation ? 1 : 0)
+                        .offset(y: appearAnimation ? 0 : 30)
+                        .animation(.easeOut(duration: 0.5).delay(0.4), value: appearAnimation)
                     
                 }
                 .padding(.bottom, 40)
@@ -200,16 +254,108 @@ struct LandingView: View {
                 }
             }
         }
-        .sheet(isPresented: $showJoinGroup) {
-            JoinGroupView { group in
+        .sheet(isPresented: $showJoin) {
+            JoinView(
+                onGroupJoined: { group in
+                    firebaseService.activeGroup = group
+                    showJoin = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        withAnimation(.spring(response: 0.4)) {
+                            selectedGroup = group
+                        }
+                    }
+                },
+                onGameJoined: {
+                    // No group: open Quick Start, whose Game tab shows the watched game
+                    showJoin = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        withAnimation(.spring(response: 0.4)) {
+                            navigateToQuickStart = true
+                        }
+                    }
+                }
+            )
+        }
+    }
+    
+    // MARK: - Invite Links
+    
+    /// Join sheet for a code from an invite link, prefilled.
+    private func linkJoinSheet(code: String) -> some View {
+        JoinView(
+            initialCode: code,
+            onGroupJoined: { group in
                 firebaseService.activeGroup = group
-                showJoinGroup = false
+                linkJoin = nil
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     withAnimation(.spring(response: 0.4)) {
+                        navigateToQuickStart = false
                         selectedGroup = group
                     }
                 }
+            },
+            onGameJoined: {
+                linkJoin = nil
+                // Inside a group or Quick Start, the Live tab already shows the
+                // watched game. From the start screen, open Quick Start (as Join does).
+                guard selectedGroup == nil, !navigateToQuickStart else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    withAnimation(.spring(response: 0.4)) {
+                        navigateToQuickStart = true
+                    }
+                }
             }
+        )
+    }
+    
+    /// Opens the Join sheet for an invite link, closing whatever sheet is
+    /// open first (only one sheet can be shown at a time).
+    private func openLinkJoin(_ code: String?) {
+        guard let code else { return }
+        // Consumed; cleared after this update so the publisher isn't re-entered
+        DispatchQueue.main.async {
+            if PendingJoin.shared.code == code {
+                PendingJoin.shared.code = nil
+            }
+        }
+        
+        let ownSheetOpen = showJoin || showCreateGroup || linkJoin != nil
+        showJoin = false
+        showCreateGroup = false
+        linkJoin = nil
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + (ownSheetOpen ? 0.6 : 0.05)) {
+            // A sheet or alert opened from inside a group's screens
+            let closedOther = Self.dismissPresentedScreens()
+            DispatchQueue.main.asyncAfter(deadline: .now() + (closedOther ? 0.6 : 0)) {
+                linkJoin = LinkJoin(code: code)
+            }
+        }
+    }
+    
+    /// Dismisses anything presented over the app's root screen.
+    /// Returns whether something was presented.
+    private static func dismissPresentedScreens() -> Bool {
+        let root = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })?
+            .rootViewController
+        guard let root, root.presentedViewController != nil else { return false }
+        root.dismiss(animated: true)
+        return true
+    }
+    
+    // MARK: - Account
+    
+    /// After restoring a backed-up account, the open group belongs to the
+    /// previous account: go back to the start screen and its group list.
+    private func accountChanged(to uid: String?) {
+        guard let uid else { return }
+        defer { knownUserId = uid }
+        guard let previous = knownUserId, previous != uid else { return }
+        withAnimation(.spring(response: 0.4)) {
+            selectedGroup = nil
         }
     }
     
@@ -266,6 +412,12 @@ struct LandingView: View {
         .offset(y: appearAnimation ? 0 : 30)
         .animation(.easeOut(duration: 0.5).delay(delay), value: appearAnimation)
     }
+}
+
+/// A Join sheet opened from an invite link.
+private struct LinkJoin: Identifiable {
+    let id = UUID()
+    let code: String
 }
 
 #Preview {

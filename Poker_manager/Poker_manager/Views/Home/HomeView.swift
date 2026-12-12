@@ -1,4 +1,3 @@
-
 import SwiftUI
 import SwiftData
 
@@ -8,24 +7,23 @@ struct HomeView: View {
     let groupId: String
     var onExit: (() -> Void)?
     var onSeeAllGames: (() -> Void)?
-    /// Switches to the Game tab, where the active game already lives
+    /// Switches to the Live tab, where the active game already lives
     var onOpenTable: (() -> Void)?
-    
+
     @Environment(\.modelContext) private var modelContext
     @Query private var recentGames: [GameSession]
     private let firebaseService = FirebaseService.shared
-    @State private var userGroups: [PokerGroup] = []
-    
+
     @State private var showNewGameSheet = false
     @State private var selectedGame: GameSession?
     @State private var gameToEdit: GameSession?
     @State private var gameToDelete: GameSession?       // #10 delete confirmation
     @State private var showDeleteGameAlert = false
-    @State private var showCreateGroup = false
-    @State private var showJoinGroup = false
-    @State private var selectedGroup: PokerGroup?
     @State private var showSettings = false
-    
+    /// Watching someone else's live game (joined by game code, not hosting)
+    @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom != nil
+    @State private var isHost: Bool = FirebaseService.shared.isHost
+
     init(group: PokerGroup?, currencySymbol: String, groupId: String, onExit: (() -> Void)? = nil, onSeeAllGames: (() -> Void)? = nil, onOpenTable: (() -> Void)? = nil) {
         self.group = group
         self.currencySymbol = currencySymbol
@@ -40,11 +38,23 @@ struct HomeView: View {
             order: .reverse
         )
     }
-    
+
     var activeGame: GameSession? {
         recentGames.first(where: { $0.status == .active })
     }
-    
+
+    /// Active game's pot, or the sum of all tracked (non-active) games.
+    private var potAmount: Double {
+        if let activeGame {
+            return activeGame.totalPot
+        }
+        return recentGames.reduce(0) { $0 + $1.totalPot }
+    }
+
+    private var isWatchingLiveGame: Bool {
+        hasActiveRoom && !isHost
+    }
+
     /// Greeting based on time of day
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -52,365 +62,144 @@ struct HomeView: View {
         if hour < 18 { return "Good Afternoon" }
         return "Good Evening"
     }
-    
+
     var body: some View {
         ZStack {
             AppTheme.background
                 .ignoresSafeArea()
-            
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Header — matches GameSession style
-                    HStack {
-                        // Left: back button or spacer for balance
-                        if let onExit = onExit {
-                            Button {
-                                onExit()
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .foregroundStyle(.white)
-                                    .padding()
-                                    .background(Color.black.opacity(0.3))
-                                    .clipShape(Circle())
-                            }
+
+            VStack(spacing: 0) {
+                ScreenHeader(
+                    title: group?.name ?? "Quick Start",
+                    subtitle: greeting,
+                    leading: { headerLeading },
+                    trailing: { headerTrailing }
+                )
+
+                ScrollView {
+                    VStack(spacing: 24) {
+                        if let group = group {
+                            GroupCodeHeader(groupId: group.groupId)
                         } else {
-                            Color.clear.frame(width: 44, height: 44)
+                            quickStartCard
                         }
-                        
-                        Spacer()
-                        
-                        // Center: page title
-                        VStack(spacing: 2) {
-                            if let group = group {
-                                Text(group.name)
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.accent)
-                            }
-                            Text(greeting)
-                                .font(.headline)
-                                .foregroundStyle(.white)
+
+                        if isWatchingLiveGame {
+                            watchingCard
                         }
-                        
-                        Spacer()
-                        
-                        // Right: action buttons
-                        HStack(spacing: 4) {
-                            if group != nil {
-                                Button {
-                                    showSettings = true
-                                } label: {
-                                    Image(systemName: "gearshape")
-                                        .foregroundStyle(.white)
-                                        .padding()
+
+                        // MARK: - Active Game / Start Game
+
+                        GlowCard {
+                            VStack(spacing: 20) {
+                                Text(activeGame != nil ? "Active Pot" : "Total Tracked Pot")
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .font(.subheadline)
+
+                                Text(Money.format(potAmount, symbol: currencySymbol))
+                                    .font(.system(size: 48, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+
+                                if let game = activeGame {
+                                    AccentButton(title: "Take Me to the Table", icon: "suit.spade.fill") {
+                                        openTable(game)
+                                    }
+                                } else {
+                                    AccentButton(title: "Start New Game", icon: "plus") {
+                                        showNewGameSheet = true
+                                    }
                                 }
                             }
-                            Image(systemName: "bell")
-                                .foregroundStyle(.white)
-                                .padding()
+                            .padding(24)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if let game = activeGame {
+                                    openTable(game)
+                                }
+                            }
                         }
-                        .frame(width: 44)
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 16)
-                    
-                    if let group = group {
-                        GroupCodeHeader(groupId: group.groupId)
-                            .padding(.top, -8)
-                    }
-                    
-                    // MARK: - Groups Section (only in local mode)
-                    
-                    if group == nil {
-                        if userGroups.isEmpty {
-                            GlowCard {
+
+                        // MARK: - Recent Games
+
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack {
+                                Text("Recent Games")
+                                    .font(.title3)
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Button("See all") {
+                                    onSeeAllGames?()
+                                }
+                                .foregroundStyle(AppTheme.accent)
+                            }
+
+                            // #9 Empty state
+                            if recentGames.isEmpty {
                                 VStack(spacing: 16) {
-                                    Image(systemName: "person.3.fill")
-                                        .font(.system(size: 40))
-                                        .foregroundStyle(AppTheme.accent)
-                                    
-                                    Text("Poker Groups")
+                                    Image(systemName: "suit.spade.fill")
+                                        .font(.system(size: 44))
+                                        .foregroundStyle(AppTheme.accent.opacity(0.4))
+                                    Text("No Games Yet")
                                         .font(.title3.bold())
                                         .foregroundStyle(.white)
-                                    
-                                    Text("Create or join a group to play\nwith friends and track stats together")
+                                    Text("Start your first session to\nsee results here.")
                                         .font(.subheadline)
-                                        .foregroundStyle(.gray)
+                                        .foregroundStyle(AppTheme.textSecondary)
                                         .multilineTextAlignment(.center)
-                                    
-                                    HStack(spacing: 12) {
-                                        Button {
-                                            showCreateGroup = true
-                                        } label: {
-                                            HStack {
-                                                Image(systemName: "plus.circle.fill")
-                                                Text("Create")
-                                            }
-                                            .font(.headline)
-                                            .foregroundStyle(.black)
-                                            .padding(.vertical, 12)
-                                            .padding(.horizontal, 20)
-                                            .background(AppTheme.accent)
-                                            .clipShape(Capsule())
-                                        }
-                                        
-                                        Button {
-                                            showJoinGroup = true
-                                        } label: {
-                                            HStack {
-                                                Image(systemName: "person.badge.plus")
-                                                Text("Join")
-                                            }
-                                            .font(.headline)
-                                            .foregroundStyle(AppTheme.accent)
-                                            .padding(.vertical, 12)
-                                            .padding(.horizontal, 20)
-                                            .background(
-                                                Capsule()
-                                                    .stroke(AppTheme.accent, lineWidth: 1.5)
-                                            )
-                                        }
-                                    }
                                 }
-                                .padding(24)
                                 .frame(maxWidth: .infinity)
+                                .padding(.vertical, 32)
+                                .background(AppTheme.cardBackground)
+                                .cornerRadius(20)
                             }
-                        } else {
-                            VStack(alignment: .leading, spacing: 16) {
-                                HStack {
-                                    Text("My Groups")
-                                        .font(.title3)
-                                        .fontWeight(.bold)
-                                        .foregroundStyle(.white)
-                                    Spacer()
-                                    
-                                    Menu {
-                                        Button {
-                                            showCreateGroup = true
-                                        } label: {
-                                            Label("Create Group", systemImage: "plus.circle")
-                                        }
-                                        Button {
-                                            showJoinGroup = true
-                                        } label: {
-                                            Label("Join Group", systemImage: "person.badge.plus")
-                                        }
-                                    } label: {
-                                        Image(systemName: "plus.circle")
-                                            .foregroundStyle(AppTheme.accent)
-                                            .font(.title3)
-                                    }
-                                }
-                                
-                                ForEach(userGroups) { group in
-                                    GlowCard {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(group.name)
-                                                    .foregroundStyle(.white)
-                                                    .fontWeight(.bold)
-                                                
-                                                HStack(spacing: 8) {
-                                                    HStack(spacing: 4) {
-                                                        Image(systemName: "person.2.fill")
-                                                            .font(.caption2)
-                                                        Text("\(group.memberCount)")
-                                                            .font(.caption)
-                                                    }
-                                                    .foregroundStyle(.gray)
-                                                    
-                                                    Text("\(group.currencySymbol)")
-                                                        .font(.caption.bold())
-                                                        .foregroundStyle(AppTheme.accent.opacity(0.7))
-                                                    
-                                                    Text(group.groupId)
-                                                        .font(.caption.bold().monospaced())
-                                                        .foregroundStyle(AppTheme.accent.opacity(0.5))
-                                                }
-                                            }
-                                            
-                                            Spacer()
-                                            
-                                            Image(systemName: "chevron.right")
-                                                .foregroundStyle(AppTheme.accent.opacity(0.5))
-                                        }
-                                        .padding()
-                                    }
-                                    .onTapGesture {
-                                        selectedGroup = group
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    
-                    // MARK: - Active Game / Start Game
-                    
-                    GlowCard {
-                        VStack(spacing: 20) {
-                            Text(activeGame != nil ? "Active Pot" : "Total Tracked Pot")
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .font(.subheadline)
-                            
-                            Text("\(currencySymbol)\(activeGame?.totalPot ?? 0, specifier: "%.2f")")
-                                .font(.system(size: 48, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                            
-                            if let game = activeGame {
-                                AccentButton(title: "Take Me to the Table", icon: "suit.spade.fill") {
-                                    openTable(game)
-                                }
-                            } else {
-                                AccentButton(title: "Start New Game", icon: "plus") {
-                                    showNewGameSheet = true
-                                }
-                            }
-                        }
-                        .padding(24)
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if let game = activeGame {
-                                openTable(game)
-                            }
-                        }
-                    }
-                    
-                    // MARK: - Recent Games
-                    
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Text("Recent Games")
-                                .font(.title3)
-                                .fontWeight(.bold)
-                                .foregroundStyle(.white)
-                            Spacer()
-                            Button("See all") {
-                                onSeeAllGames?()
-                            }
-                            .foregroundStyle(AppTheme.accent)
-                        }
-                        
-                        // #9 Empty state
-                        if recentGames.isEmpty {
-                            VStack(spacing: 16) {
-                                Image(systemName: "suit.spade.fill")
-                                    .font(.system(size: 44))
-                                    .foregroundStyle(AppTheme.accent.opacity(0.4))
-                                Text("No Games Yet")
-                                    .font(.title3.bold())
-                                    .foregroundStyle(.white)
-                                Text("Start your first session to\nsee results here.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                                    .multilineTextAlignment(.center)
-                                AccentButton(title: "Start New Game", icon: "plus") {
-                                    showNewGameSheet = true
-                                }
-                                .padding(.top, 4)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 32)
-                            .background(AppTheme.cardBackground)
-                            .cornerRadius(20)
-                        }
-                        
-                        ForEach(recentGames.prefix(3)) { game in
-                            GlowCard {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(game.date.formatted(date: .abbreviated, time: .shortened))
-                                            .foregroundStyle(.white)
-                                            .fontWeight(.medium)
-                                        Text("\(game.playerCount) Players")
-                                            .foregroundStyle(AppTheme.textSecondary)
-                                            .font(.caption)
-                                    }
-                                    Spacer()
-                                    HStack(spacing: 8) {
-                                        Text("\(currencySymbol)\(game.totalPot, specifier: "%.0f")")
-                                            .foregroundStyle(AppTheme.accent)
-                                            .fontWeight(.bold)
-                                            
+
+                            ForEach(recentGames.prefix(3)) { game in
+                                GameRowView(
+                                    game: game,
+                                    currencySymbol: currencySymbol,
+                                    onOpen: {
                                         if game.status == .active {
-                                            Text("LIVE")
-                                                .font(.caption2.bold())
-                                                .foregroundStyle(.green)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Color.green.opacity(0.2))
-                                                .clipShape(Capsule())
-                                        } else if game.status == .completed {
-                                            Text("ENDED")
-                                                .font(.caption2.bold())
-                                                .foregroundStyle(.red)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Color.red.opacity(0.2))
-                                                .clipShape(Capsule())
+                                            openTable(game)
+                                        } else {
+                                            selectedGame = game
                                         }
+                                    },
+                                    onEdit: { gameToEdit = game },
+                                    onReopen: { reopenGame(game) },
+                                    onDelete: {
+                                        gameToDelete = game
+                                        showDeleteGameAlert = true
                                     }
-                                }
-                                .padding()
-                            }
-                            .contextMenu {
-                                Button {
-                                    gameToEdit = game
-                                } label: {
-                                    Label("Edit Details", systemImage: "pencil")
-                                }
-                                
-                                if game.status == .completed {
-                                    Button {
-                                        reopenGame(game)
-                                    } label: {
-                                        Label("Re-open Game", systemImage: "arrow.uturn.backward")
-                                    }
-                                }
-                                
-                                Button(role: .destructive) {
-                                    gameToDelete = game
-                                    showDeleteGameAlert = true
-                                } label: {
-                                    Label("Delete Game", systemImage: "trash")
-                                }
-                            }
-                            .onTapGesture {
-                                if game.status == .active {
-                                    openTable(game)
-                                } else {
-                                    selectedGame = game
-                                }
+                                )
                             }
                         }
                     }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, 100)
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 100)
             }
         }
         .sheet(isPresented: $showNewGameSheet) {
-            NewGameSheet(groupId: groupId)
+            NewGameSheet(
+                groupId: groupId,
+                currencySymbol: currencySymbol,
+                defaultBuyIn: group?.defaultBuyIn,
+                onStarted: { onOpenTable?() }
+            )
         }
         .sheet(item: $gameToEdit) { game in
             EditGameSheet(game: game)
         }
-        .sheet(isPresented: $showCreateGroup) {
-            CreateGroupView()
-        }
-        .sheet(isPresented: $showJoinGroup) {
-            JoinGroupView()
-        }
         .fullScreenCover(item: $selectedGame) { game in
             GameSessionView(session: game, modelContext: modelContext, currencySymbol: currencySymbol)
-        }
-        .fullScreenCover(item: $selectedGroup) { group in
-            MainTabView(group: group) {
-                selectedGroup = nil
-            }
+                .id(game.persistentModelID)
         }
         .sheet(isPresented: $showSettings) {
             if let group = group {
-                GroupSettingsSheet(group: group)
+                GroupSettingsSheet(group: group, onGroupGone: onExit)
             }
         }
         .alert("Delete Game?", isPresented: $showDeleteGameAlert) {
@@ -424,33 +213,134 @@ struct HomeView: View {
         } message: {
             Text("This will permanently delete all session data. This cannot be undone.")
         }
-        .onAppear {
-            firebaseService.loadUserGroups()
-            userGroups = firebaseService.userGroups
-            
-            // Auto-resume logic removed: user prefers to land on the group home page first.
+        .onReceive(firebaseService.$activeRoom) { room in
+            hasActiveRoom = room != nil
         }
-        .onReceive(firebaseService.$userGroups) { groups in
-            userGroups = groups
+        .onReceive(firebaseService.$isHost) { hostValue in
+            isHost = hostValue
         }
     }
-    
+
+    // MARK: - Header
+
+    @ViewBuilder
+    private var headerLeading: some View {
+        if let onExit = onExit {
+            HeaderControls.backButton(action: onExit)
+                .accessibilityLabel(group != nil ? "Switch Group" : "Back to Start Screen")
+        }
+    }
+
+    @ViewBuilder
+    private var headerTrailing: some View {
+        if group != nil || onExit != nil {
+            Menu {
+                if group != nil {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Label("Group Settings", systemImage: "gearshape")
+                    }
+                }
+                if let onExit = onExit {
+                    Button {
+                        onExit()
+                    } label: {
+                        Label(group != nil ? "Switch Group" : "Back to Start Screen", systemImage: "arrow.left.arrow.right")
+                    }
+                }
+            } label: {
+                HeaderControls.menuLabel
+            }
+        }
+    }
+
+    // MARK: - Cards
+
+    private var quickStartCard: some View {
+        GlowCard {
+            HStack(spacing: 14) {
+                Image(systemName: "iphone")
+                    .font(.title2)
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(width: 40)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Playing without a group")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                    Text("Go back to the start screen to create or join a group.")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let onExit = onExit {
+                        Button {
+                            onExit()
+                        } label: {
+                            Text("Go to Start Screen")
+                                .font(.caption.bold())
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding()
+        }
+    }
+
+    private var watchingCard: some View {
+        Button {
+            onOpenTable?()
+        } label: {
+            GlowCard {
+                HStack(spacing: 14) {
+                    Image(systemName: "eye.fill")
+                        .font(.title2)
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(width: 40)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("You're watching a live game")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                        Text("Tap to open the Live tab.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(AppTheme.accent.opacity(0.6))
+                }
+                .padding()
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Actions
     private func deleteGame(_ game: GameSession) {
+        GroupHistorySync.shared.markDeleted(game)
         withAnimation {
             modelContext.delete(game)
         }
     }
-    
+
     private func reopenGame(_ game: GameSession) {
         withAnimation {
             game.status = .active
             game.endedAt = nil
         }
     }
-    
-    /// Opening a second copy of the game screen on top of the Game tab's
-    /// copy broke sheet presentation, so jump to the Game tab instead.
+
+    /// Opening a second copy of the game screen on top of the Live tab's
+    /// copy broke sheet presentation, so jump to the Live tab instead.
     private func openTable(_ game: GameSession) {
         if let onOpenTable {
             onOpenTable()

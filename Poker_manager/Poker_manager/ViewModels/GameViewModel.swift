@@ -19,6 +19,15 @@ class GameViewModel: ObservableObject {
         fetchPlayers()
     }
     
+    /// Players you can pick for a buy-in: everyone not archived, plus anyone
+    /// already in this game.
+    var pickablePlayers: [Player] {
+        let inGame = Set(activeSession.playerSessions.compactMap { $0.player?.id })
+        return availablePlayers
+            .filter { !$0.isArchived || inGame.contains($0.id) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    
     func fetchPlayers() {
         let gId = groupId
         do {
@@ -47,12 +56,41 @@ class GameViewModel: ObservableObject {
                        playerName: player.name, avatar: player.avatar, amount: amount))
     }
     
+    /// Buy-in for a player typed by name: reuses a group player with that
+    /// name, or adds a new one to the group.
+    func addBuyIn(newPlayerName name: String, amount: Double) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let player: Player
+        if let existing = availablePlayers.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            existing.isArchived = false
+            player = existing
+        } else {
+            player = Player(name: trimmed, groupId: groupId)
+            modelContext.insert(player)
+            availablePlayers.append(player)
+        }
+        addBuyIn(player: player, amount: amount)
+    }
+
+    /// Ends the game with the final chip counts from the end-game sheet,
+    /// keyed by PlayerSession id. Players still at the table without a count
+    /// end with nothing.
+    func endGame(finalChipCounts: [String: Double]) {
+        for ps in activeSession.playerSessions where ps.cashOutTime == nil {
+            ps.cashOut = finalChipCounts[ps.id.uuidString]
+        }
+        calculateSettlements()
+        objectWillChange.send()
+    }
+
     /// Ends the game. Players with a draft cash-out from the end-game sheet
     /// are sent to the live room as their final chip counts.
     func calculateSettlements() {
         activeSession.status = .completed
         activeSession.endedAt = Date()
         saveContext()
+        GroupHistorySync.shared.upload(activeSession, context: modelContext)
         
         var finalCashOuts: [String: Double] = [:]
         for ps in activeSession.playerSessions where ps.cashOutTime == nil {
@@ -154,6 +192,10 @@ class GameViewModel: ObservableObject {
         if changed {
             saveContext()
             objectWillChange.send()
+            if activeSession.status == .completed {
+                // A co-admin ended (or changed) the game on their phone
+                GroupHistorySync.shared.upload(activeSession, context: modelContext)
+            }
         }
     }
     

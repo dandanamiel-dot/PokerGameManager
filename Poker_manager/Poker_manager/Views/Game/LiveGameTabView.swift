@@ -3,11 +3,12 @@ import SwiftData
 
 struct LiveGameTabView: View {
     let groupId: String
+    var currencySymbol: String = "₪"
     
     @Environment(\.modelContext) private var modelContext
     @Query private var allGames: [GameSession]
     @State private var showNewGameSheet = false
-    @State private var showJoinGame = false
+    @State private var showJoin = false
     private let firebaseService = FirebaseService.shared
     @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom != nil
     @State private var isHost: Bool = FirebaseService.shared.isHost
@@ -15,8 +16,9 @@ struct LiveGameTabView: View {
     @State private var joiningCode: String?
     @State private var joinError: String?
     
-    init(groupId: String) {
+    init(groupId: String, currencySymbol: String = "₪") {
         self.groupId = groupId
+        self.currencySymbol = currencySymbol
         let gId = groupId
         _allGames = Query(
             filter: #Predicate<GameSession> { $0.groupId == gId }
@@ -30,13 +32,13 @@ struct LiveGameTabView: View {
     var body: some View {
         Group {
             if let game = activeGame {
-                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true)
+                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol)
+                    // A new game needs a new view model, not the last game's
+                    .id(game.persistentModelID)
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()
-            } else if showJoinGame {
-            JoinGameView()
-        } else {
+            } else {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
                 
@@ -52,7 +54,7 @@ struct LiveGameTabView: View {
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
                     
-                    Text("Start a new session to track chips,\nbuys-ins, and cash-outs.")
+                    Text("Start a new session to track chips,\nbuy-ins, and cash-outs.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal)
@@ -74,13 +76,13 @@ struct LiveGameTabView: View {
                     }
                     .padding(.top)
                     
-                    // Join Game Button
+                    // Join with a game (or group) code
                     Button {
-                        showJoinGame = true
+                        showJoin = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "antenna.radiowaves.left.and.right")
-                            Text("Join a Game")
+                            Text(isRealGroup ? "Join with a code" : "Join a Game")
                         }
                         .font(.headline)
                         .foregroundStyle(AppTheme.accent)
@@ -97,7 +99,14 @@ struct LiveGameTabView: View {
                 }
             }
             .sheet(isPresented: $showNewGameSheet) {
-                NewGameSheet(groupId: groupId)
+                NewGameSheet(
+                    groupId: groupId,
+                    currencySymbol: currencySymbol,
+                    defaultBuyIn: firebaseService.activeGroup?.groupId == groupId ? firebaseService.activeGroup?.defaultBuyIn : nil
+                )
+            }
+            .sheet(isPresented: $showJoin) {
+                JoinView()
             }
         }
         }
@@ -124,6 +133,11 @@ struct LiveGameTabView: View {
         }
     }
     
+    /// A real group (not Quick Start), whose live games are listed above.
+    private var isRealGroup: Bool {
+        groupId != "local"
+    }
+    
     private func liveRoomCard(_ room: GameRoom) -> some View {
         Button {
             joinError = nil
@@ -143,7 +157,7 @@ struct LiveGameTabView: View {
                     Text("\(hostName(room))'s game is live")
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("\(room.players.count) players · \(room.currencySymbol ?? "")\(String(format: "%.0f", room.totalPot)) pot")
+                    Text("\(pluralize(room.players.count, "player")) · \(Money.format(room.totalPot, symbol: room.currencySymbol ?? "")) pot")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }

@@ -4,15 +4,17 @@ import SwiftData
 
 struct GroupSettingsSheet: View {
     let group: PokerGroup
+    /// Called after the group was deleted or left, once the sheet is dismissed,
+    /// so the presenter can leave the group's screens.
+    var onGroupGone: (() -> Void)? = nil
     
     @Environment(\.modelContext) private var modelContext
-    let firebaseService = FirebaseService.shared
+    @ObservedObject private var firebaseService = FirebaseService.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showLeaveConfirmation = false
     @State private var showDeleteConfirmation = false
     @State private var memberToRemove: (uid: String, name: String)?
     @State private var showRemoveConfirmation = false
-    @State private var codeCopied = false
     @State private var errorMessage: String?
     
     private var isHost: Bool {
@@ -20,120 +22,56 @@ struct GroupSettingsSheet: View {
     }
     
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            
+        ScrollView {
             VStack(spacing: 24) {
-                // Handle bar
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.gray.opacity(0.5))
-                    .frame(width: 40, height: 5)
-                    .padding(.top, 12)
-                
-                Text("Group Settings")
-                    .font(.title2.bold())
-                    .foregroundStyle(.white)
-                
-                // Group Code Section
-                GlowCard {
-                    VStack(spacing: 12) {
-                        Text("Group Code")
-                            .font(.caption)
-                            .foregroundStyle(.gray)
-                        
-                        Text(currentGroup.groupId)
-                            .font(.system(size: 32, weight: .bold, design: .monospaced))
-                            .foregroundStyle(AppTheme.accent)
-                            .kerning(3)
-                        
-                        HStack(spacing: 12) {
-                            Button {
-                                UIPasteboard.general.string = currentGroup.groupId
-                                withAnimation { codeCopied = true }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                                    withAnimation { codeCopied = false }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: codeCopied ? "checkmark" : "doc.on.doc")
-                                    Text(codeCopied ? "Copied!" : "Copy Code")
-                                }
-                                .font(.subheadline.bold())
-                                .foregroundStyle(AppTheme.accent)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(AppTheme.accent.opacity(0.15))
-                                .clipShape(Capsule())
-                            }
-                            
-                            ShareLink(
-                                item: "Join my poker group \"\(currentGroup.name)\" using code: \(currentGroup.groupId)",
-                                subject: Text("Poker Group Invite"),
-                                message: Text("Join my poker group!")
-                            ) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "square.and.arrow.up")
-                                    Text("Share")
-                                }
-                                .font(.subheadline.bold())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(Color.white.opacity(0.1))
-                                .clipShape(Capsule())
-                            }
-                        }
-                    }
-                    .padding(20)
-                    .frame(maxWidth: .infinity)
-                }
-                .padding(.horizontal)
+                // Invite: code, QR code, Copy and Share
+                InviteCard(code: currentGroup.groupId, kind: .group(name: currentGroup.name))
+                    .padding(.horizontal)
                 
                 // Members List
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Members (\(currentGroup.memberCount))")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal)
-                        
-                        ForEach(Array(currentGroup.memberNames), id: \.key) { uid, name in
-                            HStack {
-                                Image(systemName: "person.crop.circle.fill")
-                                    .foregroundStyle(AppTheme.accent.opacity(0.7))
-                                    .font(.title3)
-                                
-                                Text(name)
-                                    .foregroundStyle(.white)
-                                    .fontWeight(.medium)
-                                
-                                Spacer()
-                                
-                                if uid == currentGroup.createdBy {
-                                    Text("Host")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(AppTheme.accent)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(AppTheme.accent.opacity(0.15))
-                                        .clipShape(Capsule())
-                                } else if isHost {
-                                    // Host can remove other members
-                                    Button {
-                                        memberToRemove = (uid: uid, name: name)
-                                        showRemoveConfirmation = true
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.red.opacity(0.7))
-                                            .font(.title3)
-                                    }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Members (\(currentGroup.memberCount))")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal)
+                    
+                    ForEach(Array(currentGroup.memberNames), id: \.key) { uid, name in
+                        HStack {
+                            Image(systemName: "person.crop.circle.fill")
+                                .foregroundStyle(AppTheme.accent.opacity(0.7))
+                                .font(.title3)
+                            
+                            Text(name)
+                                .foregroundStyle(.white)
+                                .fontWeight(.medium)
+                            
+                            Spacer()
+                            
+                            if uid == currentGroup.createdBy {
+                                Text("Host")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(AppTheme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(AppTheme.accent.opacity(0.15))
+                                    .clipShape(Capsule())
+                            } else if isHost {
+                                // Host can remove other members
+                                Button {
+                                    memberToRemove = (uid: uid, name: name)
+                                    showRemoveConfirmation = true
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.red.opacity(0.7))
+                                        .font(.title3)
                                 }
+                                .accessibilityLabel("Remove \(name)")
                             }
-                            .padding()
-                            .background(AppTheme.cardBackground)
-                            .cornerRadius(12)
-                            .padding(.horizontal)
                         }
+                        .padding()
+                        .background(AppTheme.cardBackground)
+                        .cornerRadius(12)
+                        .padding(.horizontal)
                     }
                 }
                 
@@ -144,8 +82,6 @@ struct GroupSettingsSheet: View {
                         .foregroundStyle(.red)
                         .padding(.horizontal)
                 }
-                
-                Spacer()
                 
                 // Action Buttons
                 VStack(spacing: 12) {
@@ -188,14 +124,24 @@ struct GroupSettingsSheet: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+                .padding(.top, 8)
+                
+                // Account backup (Sign in with Apple)
+                AccountBackupCard(cornerRadius: 14) {
+                    // Restored a different account: this group was the old account's
+                    dismiss()
+                    notifyGroupGone()
+                }
+                .padding(.horizontal, 24)
             }
+            .padding(.vertical, 20)
         }
         .alert("Leave Group?", isPresented: $showLeaveConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Leave", role: .destructive) {
                 firebaseService.leaveGroup(groupId: group.groupId)
                 dismiss()
+                notifyGroupGone()
             }
         } message: {
             Text("You'll need the group code to rejoin.")
@@ -206,7 +152,9 @@ struct GroupSettingsSheet: View {
                 firebaseService.deleteGroup(groupId: group.groupId) { result in
                     switch result {
                     case .success:
+                        LocalGroupData.moveToQuickStart(groupId: group.groupId, in: modelContext)
                         dismiss()
+                        notifyGroupGone()
                     case .failure(let error):
                         errorMessage = error.localizedDescription
                     }
@@ -235,10 +183,19 @@ struct GroupSettingsSheet: View {
                 Text("Remove \(member.name) from the group? They'll need the code to rejoin.")
             }
         }
+        .appSheet(title: "Group Settings", cancelTitle: "Done")
     }
     
     private var currentGroup: PokerGroup {
         firebaseService.activeGroup ?? group
+    }
+    
+    private func notifyGroupGone() {
+        guard let onGroupGone else { return }
+        // Let the sheet finish closing before the presenter leaves the group.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            onGroupGone()
+        }
     }
     
     private func removeLocalPlayer(name: String) {
@@ -249,7 +206,7 @@ struct GroupSettingsSheet: View {
             )
             let players = try modelContext.fetch(descriptor)
             for player in players {
-                modelContext.delete(player)
+                player.remove(from: modelContext)
             }
             try modelContext.save()
         } catch {

@@ -1,8 +1,9 @@
 import SwiftUI
 
-// Sheets a co-admin uses to run a live game straight from the shared room,
-// plus the host/admin list. The host's own phone uses the regular game
-// screen, whose changes reach the room through GameViewModel.
+// Co-admins run a live game straight from the shared room. These wrappers
+// feed the room into the same buy-in, cash-out and end-game sheets the host
+// uses (AddBuyInSheet, CashOutSheet, EndGameSheet) and send the result as a
+// RoomAction. The host's own phone uses GameViewModel instead.
 
 // MARK: - Buy-in
 
@@ -10,148 +11,64 @@ struct RoomBuyInSheet: View {
     let room: GameRoom
     let currencySymbol: String
 
-    @Environment(\.dismiss) private var dismiss
     private let firebaseService = FirebaseService.shared
-
-    /// A room player's id, or "new:<name>" for a group member not in the game yet
-    @State private var selectedKey: String?
-    @State private var newPlayerName = ""
-    @State private var amount = ""
-    @State private var isSaving = false
-    @FocusState private var isInputFocused: Bool
-
-    private struct Choice: Identifiable {
-        let id: String
-        let name: String
-        let avatar: String
-    }
+    private static let newPrefix = "new:"
 
     /// Players already in the game, then group members who aren't yet.
-    private var choices: [Choice] {
-        var list = room.players.map { Choice(id: $0.id, name: $0.name, avatar: $0.avatar) }
+    private var choices: [BuyInChoice] {
+        var list = room.players.map {
+            BuyInChoice(id: $0.id, name: $0.name, avatar: $0.avatar, currentBuyIn: $0.totalBuyIn)
+        }
         let names = Set(room.players.map { $0.name.lowercased() })
-        let members = firebaseService.activeGroup.map { Array($0.memberNames.values) } ?? []
-        for name in members.sorted() where !names.contains(name.lowercased()) {
-            list.append(Choice(id: "new:\(name)", name: name, avatar: "person.crop.circle.fill"))
+        let members = roomGroup.map { Array($0.memberNames.values) } ?? []
+        for name in Set(members).sorted() where !name.isEmpty && !names.contains(name.lowercased()) {
+            list.append(BuyInChoice(id: Self.newPrefix + name, name: name, avatar: "person.crop.circle.fill", currentBuyIn: 0))
         }
         return list
     }
 
-    private var enteredName: String {
-        newPlayerName.trimmingCharacters(in: .whitespaces)
-    }
-
-    private var canConfirm: Bool {
-        guard let value = Double(amount), value > 0, !isSaving else { return false }
-        return selectedKey != nil || !enteredName.isEmpty
+    /// The room's group, when it's the one open on this phone.
+    private var roomGroup: PokerGroup? {
+        guard let group = firebaseService.activeGroup, let groupId = room.groupId, group.groupId == groupId else { return nil }
+        return group
     }
 
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: 24) {
-                    Text("Add Buy-In")
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.top)
-
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                        ForEach(choices) { choice in
-                            Button {
-                                selectedKey = choice.id
-                                newPlayerName = ""
-                            } label: {
-                                VStack {
-                                    Image(systemName: choice.avatar)
-                                        .font(.largeTitle)
-                                        .foregroundStyle(selectedKey == choice.id ? AppTheme.accent : .gray)
-                                    Text(choice.name)
-                                        .font(.caption)
-                                        .foregroundStyle(.white)
-                                }
-                                .padding()
-                                .frame(maxWidth: .infinity)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(selectedKey == choice.id ? AppTheme.accent.opacity(0.1) : AppTheme.cardBackground)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .stroke(selectedKey == choice.id ? AppTheme.accent : Color.clear, lineWidth: 2)
-                                )
-                            }
-                        }
-                    }
-                    .padding(.horizontal)
-
-                    TextField("", text: $newPlayerName, prompt: Text("Or add a new player").foregroundColor(.gray))
-                        .foregroundStyle(.white)
-                        .textInputAutocapitalization(.words)
-                        .padding()
-                        .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.inputBackground))
-                        .padding(.horizontal)
-                        .onChange(of: newPlayerName) { _, newValue in
-                            if !newValue.isEmpty { selectedKey = nil }
-                        }
-
-                    HStack {
-                        Text(currencySymbol)
-                            .foregroundStyle(AppTheme.accent)
-                            .font(.title)
-                        TextField("0", text: $amount)
-                            .keyboardType(.numberPad)
-                            .foregroundStyle(.white)
-                            .font(.system(size: 40, weight: .bold))
-                            .multilineTextAlignment(.center)
-                            .focused($isInputFocused)
-                    }
-                    .padding()
-
-                    AccentButton(title: isSaving ? "Saving..." : "Confirm Buy-In") {
-                        confirm()
-                    }
-                    .disabled(!canConfirm)
-                    .opacity(canConfirm ? 1 : 0.5)
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
-                }
-            }
-        }
-        .onAppear {
-            if amount.isEmpty, let defaultBuyIn = firebaseService.activeGroup?.defaultBuyIn {
-                amount = String(format: "%.0f", defaultBuyIn)
-            }
+        AddBuyInSheet(
+            choices: choices,
+            defaultAmount: roomGroup?.defaultBuyIn,
+            currencySymbol: currencySymbol
+        ) { target, amount in
+            record(target, amount: amount)
         }
     }
 
-    private func confirm() {
-        guard let value = Double(amount), value > 0 else { return }
-
+    private func record(_ target: BuyInTarget, amount: Double) {
         let playerId: String
         let name: String
         let avatar: String
-        if let key = selectedKey, let choice = choices.first(where: { $0.id == key }), !key.hasPrefix("new:") {
+        switch target {
+        case .existing(let choice) where !choice.id.hasPrefix(Self.newPrefix):
             playerId = choice.id
             name = choice.name
             avatar = choice.avatar
-        } else {
-            let chosenName = selectedKey.map { String($0.dropFirst("new:".count)) } ?? enteredName
-            guard !chosenName.isEmpty else { return }
-            // Reuse the id if someone with that name is already in the game
-            playerId = room.players.first { $0.name.caseInsensitiveCompare(chosenName) == .orderedSame }?.id ?? UUID().uuidString
-            name = chosenName
+        case .existing(let choice):
+            name = choice.name
+            avatar = choice.avatar
+            playerId = existingId(named: name) ?? UUID().uuidString
+        case .newPlayer(let newName):
+            name = newName
             avatar = "person.crop.circle.fill"
+            playerId = existingId(named: name) ?? UUID().uuidString
         }
-
-        isSaving = true
+        // Queued and retried if offline, so the sheet closes right away
         firebaseService.perform(.buyIn(eventId: UUID().uuidString, playerId: playerId, playerName: name,
-                                       avatar: avatar, amount: value)) { _ in
-            isSaving = false
-        }
-        // Queued and retried if offline, so the sheet can close right away
-        dismiss()
+                                       avatar: avatar, amount: amount))
+    }
+
+    /// Reuse the id if someone with that name is already in the game.
+    private func existingId(named name: String) -> String? {
+        room.players.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
     }
 }
 
@@ -161,78 +78,17 @@ struct RoomCashOutSheet: View {
     let room: GameRoom
     let currencySymbol: String
 
-    @Environment(\.dismiss) private var dismiss
     private let firebaseService = FirebaseService.shared
-    @State private var selectedId: String?
-    @State private var amount = ""
 
-    private var stillPlaying: [PlayerSnapshot] {
-        room.players.filter { !$0.hasCashedOut }
+    private var stillPlaying: [CashOutChoice] {
+        room.players.filter { !$0.hasCashedOut }.map {
+            CashOutChoice(id: $0.id, name: $0.name, avatar: $0.avatar, totalBuyIn: $0.totalBuyIn)
+        }
     }
 
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: 24) {
-                    Text("Cash Out")
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.top)
-
-                    if stillPlaying.isEmpty {
-                        Text("Everyone has cashed out.")
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-
-                    ForEach(stillPlaying) { player in
-                        Button {
-                            selectedId = player.id
-                        } label: {
-                            HStack {
-                                Image(systemName: player.avatar)
-                                    .foregroundStyle(selectedId == player.id ? AppTheme.accent : .gray)
-                                Text(player.name)
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text("In: \(currencySymbol)\(String(format: "%.0f", player.totalBuyIn))")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                            }
-                            .padding()
-                            .background(
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(selectedId == player.id ? AppTheme.accent.opacity(0.1) : AppTheme.cardBackground)
-                            )
-                        }
-                    }
-                    .padding(.horizontal)
-
-                    HStack {
-                        Text(currencySymbol)
-                            .foregroundStyle(AppTheme.accent)
-                            .font(.title)
-                        TextField("0", text: $amount)
-                            .keyboardType(.numberPad)
-                            .foregroundStyle(.white)
-                            .font(.system(size: 40, weight: .bold))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding()
-
-                    AccentButton(title: "Confirm Cash Out") {
-                        if let id = selectedId, let value = Double(amount), value >= 0 {
-                            firebaseService.perform(.cashOut(playerId: id, amount: value))
-                            dismiss()
-                        }
-                    }
-                    .disabled(selectedId == nil || Double(amount) == nil)
-                    .opacity(selectedId == nil || Double(amount) == nil ? 0.5 : 1)
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
-                }
-            }
+        CashOutSheet(players: stillPlaying, currencySymbol: currencySymbol) { player, amount in
+            firebaseService.perform(.cashOut(playerId: player.id, amount: amount))
         }
     }
 }
@@ -242,82 +98,21 @@ struct RoomCashOutSheet: View {
 struct RoomEndGameSheet: View {
     let room: GameRoom
     let currencySymbol: String
+    /// Called after the end-game action is sent
+    var onEnded: () -> Void = {}
 
-    @Environment(\.dismiss) private var dismiss
     private let firebaseService = FirebaseService.shared
-    /// Final chip counts, keyed by player id
-    @State private var finalCounts: [String: String] = [:]
 
-    private var stillPlaying: [PlayerSnapshot] {
-        room.players.filter { !$0.hasCashedOut }
-    }
-
-    private var finalCashOuts: [String: Double] {
-        var result: [String: Double] = [:]
-        for player in stillPlaying {
-            if let value = Double(finalCounts[player.id] ?? "") {
-                result[player.id] = value
-            }
+    private var players: [EndGamePlayer] {
+        room.players.map {
+            EndGamePlayer(id: $0.id, name: $0.name, totalBuyIn: $0.totalBuyIn, cashedOut: $0.cashOut, draft: nil)
         }
-        return result
-    }
-
-    private var tableTotal: Double {
-        room.totalPot - finalCashOuts.values.reduce(0, +)
     }
 
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-
-            ScrollView {
-                VStack(spacing: 20) {
-                    Text("End Game")
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
-                        .padding(.top)
-
-                    Text("Enter each player's final chips. Anyone left blank counts as 0.")
-                        .font(.footnote)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-
-                    ForEach(stillPlaying) { player in
-                        HStack {
-                            Text(player.name)
-                                .foregroundStyle(.white)
-                            Spacer()
-                            Text(currencySymbol)
-                                .foregroundStyle(AppTheme.accent)
-                            TextField("0", text: Binding(
-                                get: { finalCounts[player.id] ?? "" },
-                                set: { finalCounts[player.id] = $0 }
-                            ))
-                            .keyboardType(.numberPad)
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 90)
-                        }
-                        .padding()
-                        .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.cardBackground))
-                    }
-                    .padding(.horizontal)
-
-                    Text(abs(tableTotal) < 0.01
-                         ? "Chips match the pot"
-                         : "\(currencySymbol)\(String(format: "%.0f", abs(tableTotal))) \(tableTotal > 0 ? "still unaccounted for" : "more than the pot")")
-                        .font(.caption)
-                        .foregroundStyle(abs(tableTotal) < 0.01 ? .green : .orange)
-
-                    AccentButton(title: "End Game & Settle") {
-                        firebaseService.perform(.endGame(finalCashOuts: finalCashOuts))
-                        dismiss()
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 24)
-                }
-            }
+        EndGameSheet(players: players, currencySymbol: currencySymbol) { counts in
+            firebaseService.perform(.endGame(finalCashOuts: counts))
+            onEnded()
         }
     }
 }
@@ -325,7 +120,6 @@ struct RoomEndGameSheet: View {
 // MARK: - Players & admins
 
 struct RoomMembersSheet: View {
-    @Environment(\.dismiss) private var dismiss
     private let firebaseService = FirebaseService.shared
     @State private var room: GameRoom?
     @State private var viewers: [ViewerPresence] = []
@@ -333,55 +127,47 @@ struct RoomMembersSheet: View {
 
     private var myUid: String? { firebaseService.currentUserId }
 
+    private func emptyWatchersText(for room: GameRoom) -> String {
+        if room.groupId != nil {
+            return "No one else is watching yet. Group members can open the Live tab to watch."
+        }
+        return "No one else is watching yet. Send an invite from the game menu, or group members can open the Live tab."
+    }
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
-
-                List {
-                    if let room {
-                        Section {
-                            ForEach(room.allAdminIds, id: \.self) { uid in
-                                memberRow(uid: uid, name: name(for: uid, in: room), room: room)
-                                    .listRowBackground(AppTheme.cardBackground)
-                            }
-                        } header: {
-                            Text("Admins")
-                        } footer: {
-                            Text("Admins can add buy-ins, cash players out and end the game, so the game keeps going if the host leaves.")
-                        }
-
-                        Section {
-                            let watchers = viewers.filter { !room.isAdmin($0.uid) && $0.isActive(at: Date()) }
-                            if watchers.isEmpty {
-                                Text("No one else is watching yet. Share the room code, or group members can open the Live tab.")
-                                    .font(.footnote)
-                                    .foregroundStyle(AppTheme.textSecondary)
-                                    .listRowBackground(AppTheme.cardBackground)
-                            }
-                            ForEach(watchers) { viewer in
-                                memberRow(uid: viewer.uid, name: viewer.name, room: room)
-                                    .listRowBackground(AppTheme.cardBackground)
-                            }
-                        } header: {
-                            Text("Watching now")
-                        }
+        List {
+            if let room {
+                Section {
+                    ForEach(room.allAdminIds, id: \.self) { uid in
+                        memberRow(uid: uid, name: name(for: uid, in: room), room: room)
+                            .listRowBackground(AppTheme.cardBackground)
                     }
+                } header: {
+                    Text("Admins")
+                } footer: {
+                    Text("Admins can add buy-ins, cash players out and end the game, so the game keeps going if the host leaves.")
                 }
-                .scrollContentBackground(.hidden)
-                .environment(\.colorScheme, .dark)
-            }
-            .navigationTitle("Players & Admins")
-            .toolbarBackground(AppTheme.background, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+
+                Section {
+                    let watchers = viewers.filter { !room.isAdmin($0.uid) && $0.isActive(at: Date()) }
+                    if watchers.isEmpty {
+                        Text(emptyWatchersText(for: room))
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .listRowBackground(AppTheme.cardBackground)
+                    }
+                    ForEach(watchers) { viewer in
+                        memberRow(uid: viewer.uid, name: viewer.name, room: room)
+                            .listRowBackground(AppTheme.cardBackground)
+                    }
+                } header: {
+                    Text("Watching now")
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .environment(\.colorScheme, .dark)
+        .appSheet(title: "Players & Admins", cancelTitle: "Done")
         .onAppear {
             room = firebaseService.activeRoom
             viewers = firebaseService.viewers

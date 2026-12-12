@@ -12,6 +12,8 @@ class FirebaseService: ObservableObject {
     // MARK: - Published State
     @Published var currentUserId: String?
     @Published var isAuthenticated = false
+    /// The account is backed up with Sign in with Apple (see FirebaseService+Apple)
+    @Published var isAppleLinked = false
     @Published var activeRoom: GameRoom?
     @Published var roomCode: String?
     @Published var isHost = false
@@ -30,6 +32,9 @@ class FirebaseService: ObservableObject {
     // Group state
     @Published var userGroups: [PokerGroup] = []
     @Published var activeGroup: PokerGroup?
+    /// Set when the open group was deleted by its host or you were removed
+    /// from it on another phone, so the app can leave it and say why.
+    @Published var lostGroupNotice: LostGroupNotice?
     
     // MARK: - Private
     private let db = Firestore.firestore()
@@ -54,6 +59,7 @@ class FirebaseService: ObservableObject {
         if let user = Auth.auth().currentUser {
             self.currentUserId = user.uid
             self.isAuthenticated = true
+            refreshAppleLinkState()
             return
         }
         
@@ -62,6 +68,9 @@ class FirebaseService: ObservableObject {
                 if let user = result?.user {
                     self?.currentUserId = user.uid
                     self?.isAuthenticated = true
+                    self?.refreshAppleLinkState()
+                    // Screens that asked for groups before sign-in finished got nothing
+                    self?.loadUserGroups()
                 } else {
                     self?.connectionError = error?.localizedDescription ?? "Authentication failed"
                 }
@@ -234,6 +243,13 @@ class FirebaseService: ObservableObject {
     /// Join a room by code. Works for viewers, co-admins, and a host
     /// reconnecting after the app restarted.
     func joinRoom(code: String, completion: @escaping (Result<GameRoom, Error>) -> Void) {
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Fail fast: an empty or malformed code is never a room (and an
+        // empty or "/"-containing document path would crash Firestore)
+        guard RoomCode.isValid(code) else {
+            completion(.failure(FirebaseServiceError.roomNotFound))
+            return
+        }
         let docRef = db.collection("rooms").document(code)
         
         docRef.getDocument(as: GameRoom.self) { [weak self] result in
@@ -460,7 +476,7 @@ class FirebaseService: ObservableObject {
         docRef.getDocument { [weak self] snapshot, error in
             if let snapshot = snapshot, snapshot.exists {
                 // Code collision — retry
-                self?.createGroup(name: name, displayName: displayName, completion: completion)
+                self?.createGroup(name: name, displayName: displayName, currency: currency, defaultBuyIn: defaultBuyIn, completion: completion)
                 return
             }
             
@@ -493,7 +509,14 @@ class FirebaseService: ObservableObject {
             completion(.failure(FirebaseServiceError.notAuthenticated))
             return
         }
-        
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        // Fail fast on anything that can't be a group code (an empty or
+        // "/"-containing document path would crash Firestore)
+        guard !code.isEmpty, code.count <= 20, !code.contains("/") else {
+            completion(.failure(FirebaseServiceError.groupNotFound))
+            return
+        }
+
         let docRef = db.collection("groups").document(code.uppercased())
         docRef.getDocument(as: PokerGroup.self) { [weak self] result in
             switch result {
@@ -575,12 +598,15 @@ class FirebaseService: ObservableObject {
                     completion(.failure(FirebaseServiceError.notAuthorized))
                     return
                 }
+                // Stop listening first so our own delete isn't reported as
+                // "the host deleted this group".
+                self?.stopGroupListener()
+                self?.deleteGroupContents(groupId: groupId, hostId: userId) {
                 docRef.delete { error in
                     DispatchQueue.main.async {
                         if let error = error {
                             completion(.failure(error))
                         } else {
-                            self?.stopGroupListener()
                             self?.userGroups.removeAll { $0.groupId == groupId }
                             if self?.activeGroup?.groupId == groupId {
                                 self?.activeGroup = nil
@@ -589,12 +615,58 @@ class FirebaseService: ObservableObject {
                         }
                     }
                 }
+                }
             case .failure(let error):
                 DispatchQueue.main.async {
                     completion(.failure(error))
                 }
             }
         }
+    }
+    
+    /// Remove what lives under a group before the group itself: its shared
+    /// games, and live games you are hosting in it. Failures are ignored so
+    /// the group can still be deleted.
+    private func deleteGroupContents(groupId: String, hostId: String, then next: @escaping () -> Void) {
+        let dispatch = DispatchGroup()
+        
+        dispatch.enter()
+        db.collection("groups").document(groupId).collection("games").getDocuments { snapshot, _ in
+            let docs = snapshot?.documents ?? []
+            for doc in docs {
+                dispatch.enter()
+                doc.reference.delete { _ in dispatch.leave() }
+            }
+            dispatch.leave()
+        }
+        
+        dispatch.enter()
+        db.collection("rooms")
+            .whereField("groupId", isEqualTo: groupId)
+            .getDocuments { [weak self] snapshot, _ in
+                let mine = (snapshot?.documents ?? []).filter { ($0.data()["hostId"] as? String) == hostId }
+                for doc in mine {
+                    dispatch.enter()
+                    if self?.roomCode == doc.documentID {
+                        self?.leaveRoom()
+                    }
+                    doc.reference.delete { _ in dispatch.leave() }
+                }
+                dispatch.leave()
+            }
+        
+        dispatch.notify(queue: .main) { next() }
+    }
+    
+    /// The open group is gone on the server: leave it and tell the screens.
+    private func groupWasLost(groupId: String, deleted: Bool, name: String? = nil) {
+        let groupName = name ?? userGroups.first(where: { $0.groupId == groupId })?.name ?? activeGroup?.name ?? "This group"
+        stopGroupListener()
+        userGroups.removeAll { $0.groupId == groupId }
+        if activeGroup?.groupId == groupId {
+            activeGroup = nil
+        }
+        lostGroupNotice = LostGroupNotice(groupId: groupId, groupName: groupName, wasDeleted: deleted)
     }
     
     // MARK: - Group: Remove Member (Host only)
@@ -670,11 +742,24 @@ class FirebaseService: ObservableObject {
         
         groupListener = db.collection("groups").document(groupId)
             .addSnapshotListener { [weak self] snapshot, error in
-                guard let data = snapshot, data.exists else { return }
+                guard let data = snapshot else { return }
+                guard data.exists else {
+                    // Deleted on the server (not just missing from the cache)
+                    if !data.metadata.isFromCache {
+                        DispatchQueue.main.async {
+                            self?.groupWasLost(groupId: groupId, deleted: true)
+                        }
+                    }
+                    return
+                }
                 
                 do {
                     let group = try data.data(as: PokerGroup.self)
                     DispatchQueue.main.async {
+                        if let uid = self?.currentUserId, !group.memberIds.contains(uid), !data.metadata.isFromCache, !data.metadata.hasPendingWrites {
+                            self?.groupWasLost(groupId: groupId, deleted: false, name: group.name)
+                            return
+                        }
                         self?.activeGroup = group
                         // Also update in the list
                         if let index = self?.userGroups.firstIndex(where: { $0.groupId == groupId }) {
@@ -687,8 +772,8 @@ class FirebaseService: ObservableObject {
             }
     }
     
-    /// Stop group listener
-    private func stopGroupListener() {
+    /// Stop group listener (also used when switching accounts)
+    func stopGroupListener() {
         groupListener?.remove()
         groupListener = nil
     }
@@ -728,4 +813,19 @@ enum FirebaseServiceError: LocalizedError {
 /// Carries a rejected action out of the Firestore transaction block.
 nonisolated final class ErrorBox: @unchecked Sendable {
     var error: RoomActionError?
+}
+
+/// Why the open group went away while you were in it.
+struct LostGroupNotice: Identifiable, Equatable {
+    var id: String { groupId }
+    let groupId: String
+    let groupName: String
+    /// true: the host deleted it; false: you were removed
+    let wasDeleted: Bool
+    
+    var message: String {
+        wasDeleted
+            ? "\"\(groupName)\" was deleted by its host. Games you recorded are kept under Quick Start."
+            : "You were removed from \"\(groupName)\". Ask the host for the code to rejoin."
+    }
 }

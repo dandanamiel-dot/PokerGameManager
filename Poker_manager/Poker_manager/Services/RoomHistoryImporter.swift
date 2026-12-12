@@ -11,8 +11,10 @@ enum RoomHistoryImporter {
         return ((try? context.fetchCount(descriptor)) ?? 0) > 0
     }
 
-    static func save(_ room: GameRoom, groupId: String, in context: ModelContext) throws {
-        guard !hasSaved(roomCode: room.roomCode, in: context) else { return }
+    /// Returns the saved game, or nil if this room was already saved.
+    @discardableResult
+    static func save(_ room: GameRoom, groupId: String, in context: ModelContext) throws -> GameSession? {
+        guard !hasSaved(roomCode: room.roomCode, in: context) else { return nil }
 
         let gId = groupId
         let knownPlayers = (try? context.fetch(FetchDescriptor<Player>(predicate: #Predicate { $0.groupId == gId }))) ?? []
@@ -22,6 +24,13 @@ enum RoomHistoryImporter {
         session.roomCode = room.roomCode
         session.status = room.isActive ? .active : .completed
         session.endedAt = room.endedAt ?? room.lastActivity
+        if GroupHistorySync.isShared(groupId) {
+            // Same id the host's phone uploads this game under, so the
+            // group ends up with one copy (see SharedGame.documentId)
+            session.sharedGameId = SharedGame.documentId(localId: session.id.uuidString,
+                                                         roomCode: room.roomCode,
+                                                         createdAt: room.createdAt)
+        }
 
         for snapshot in room.players {
             let player: Player
@@ -52,5 +61,6 @@ enum RoomHistoryImporter {
 
         context.insert(session)
         try context.save()
+        return session
     }
 }

@@ -329,3 +329,131 @@ describe('groups', () => {
     await assertSucceeds(deleteDoc(doc(db(HOST), `groups/${GROUP}`)));
   });
 });
+
+describe('groups: shared history', () => {
+  const GAME = 'room-123456-1790000000';
+  const path = `groups/${GROUP}/games/${GAME}`;
+
+  /** A finished game as GroupHistorySync writes it. */
+  function sharedGame(overrides = {}) {
+    return {
+      id: GAME,
+      groupId: GROUP,
+      createdAt: Timestamp.fromDate(new Date('2026-09-29T20:00:00Z')),
+      endedAt: Timestamp.fromDate(new Date('2026-09-29T23:00:00Z')),
+      createdBy: VIEWER,
+      updatedAt: Timestamp.fromDate(new Date('2026-09-29T23:00:00Z')),
+      updatedBy: VIEWER,
+      roomCode: CODE,
+      deleted: false,
+      players: [{ id: 'p1', name: 'Dan', avatar: 'person' }],
+      buyIns: [{ id: 'b1', playerId: 'p1', amount: 100, timestamp: Timestamp.fromDate(new Date('2026-09-29T20:05:00Z')) }],
+      cashOuts: [{ playerId: 'p1', amount: 100 }],
+      schemaVersion: 1,
+      ...overrides,
+    };
+  }
+
+  beforeEach(async () => {
+    await seed(`groups/${GROUP}`, group());
+  });
+
+  test('a member shares a finished game', async () => {
+    await assertSucceeds(setDoc(doc(db(VIEWER), path), sharedGame()));
+  });
+
+  test('cannot share a game in someone else\'s name', async () => {
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ createdBy: HOST })));
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ updatedBy: HOST })));
+  });
+
+  test('the game must belong to this group and document', async () => {
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ groupId: 'OTHER2' })));
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ id: 'something-else' })));
+  });
+
+  test('a non-member cannot share a game', async () => {
+    await assertFails(setDoc(doc(db(STRANGER), path),
+      sharedGame({ createdBy: STRANGER, updatedBy: STRANGER })));
+  });
+
+  test('members read and list the group\'s games', async () => {
+    await seed(path, sharedGame());
+    await assertSucceeds(getDoc(doc(db(HOST), path)));
+    await assertSucceeds(getDocs(collection(db(HOST), `groups/${GROUP}/games`)));
+  });
+
+  test('non-members cannot read or list the group\'s games', async () => {
+    await seed(path, sharedGame());
+    await assertFails(getDoc(doc(db(STRANGER), path)));
+    await assertFails(getDocs(collection(db(STRANGER), `groups/${GROUP}/games`)));
+    await assertFails(getDoc(doc(db(null), path)));
+  });
+
+  test('a member who left loses access', async () => {
+    await seed(path, sharedGame());
+    await seed(`groups/${GROUP}`, group({ memberIds: [HOST] }));
+    await assertFails(getDoc(doc(db(VIEWER), path)));
+    await assertFails(updateDoc(doc(db(VIEWER), path), { notes: 'still here?' }));
+  });
+
+  test('any member can correct a game (whole-document write, as the app does)', async () => {
+    await seed(path, sharedGame());
+    await assertSucceeds(setDoc(doc(db(HOST), path),
+      sharedGame({ updatedBy: HOST, notes: 'Dan paid late', updatedAt: Timestamp.now() })));
+  });
+
+  test('nobody can change who shared the game', async () => {
+    await seed(path, sharedGame());
+    await assertFails(setDoc(doc(db(HOST), path), sharedGame({ createdBy: HOST, updatedBy: HOST })));
+    await assertFails(updateDoc(doc(db(VIEWER), path), { createdBy: HOST }));
+  });
+
+  test('an update must say who made it', async () => {
+    await seed(path, sharedGame());
+    await assertFails(updateDoc(doc(db(HOST), path), { notes: 'sneaky' }));
+    await assertSucceeds(updateDoc(doc(db(HOST), path), { notes: 'ok', updatedBy: HOST }));
+  });
+
+  test('any member can delete a game for everyone with a tombstone', async () => {
+    await seed(path, sharedGame());
+    await assertSucceeds(updateDoc(doc(db(HOST), path), {
+      deleted: true, updatedAt: serverTimestamp(), updatedBy: HOST, players: [], buyIns: [], cashOuts: [],
+    }));
+  });
+
+  test('a tombstone for a game the group never had is rejected', async () => {
+    await assertFails(updateDoc(doc(db(HOST), path), {
+      deleted: true, updatedAt: serverTimestamp(), updatedBy: HOST, players: [], buyIns: [], cashOuts: [],
+    }));
+  });
+
+  test('size limits', async () => {
+    const players = Array.from({ length: 51 }, (_, i) => ({ id: `p${i}`, name: `P${i}`, avatar: 'person' }));
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ players })));
+    const buyIns = Array.from({ length: 1001 }, (_, i) => ({ id: `b${i}`, playerId: 'p1', amount: 1, timestamp: Timestamp.now() }));
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ buyIns })));
+    await assertFails(setDoc(doc(db(VIEWER), path), sharedGame({ notes: 'x'.repeat(2001) })));
+  });
+
+  test('a stranger cannot delete a game', async () => {
+    await seed(path, sharedGame());
+    await assertFails(deleteDoc(doc(db(STRANGER), path)));
+  });
+
+  test('a member who did not share it cannot remove the document', async () => {
+    await seed(path, sharedGame({ createdBy: COADMIN }));
+    await seed(`groups/${GROUP}`, group({ memberIds: [HOST, VIEWER, COADMIN] }));
+    await assertFails(deleteDoc(doc(db(VIEWER), path)));
+  });
+
+  test('whoever shared it can remove the document', async () => {
+    await seed(path, sharedGame());
+    await assertSucceeds(deleteDoc(doc(db(VIEWER), path)));
+  });
+
+  test('the group creator can remove the document', async () => {
+    await seed(path, sharedGame());
+    await assertSucceeds(deleteDoc(doc(db(HOST), path)));
+  });
+});

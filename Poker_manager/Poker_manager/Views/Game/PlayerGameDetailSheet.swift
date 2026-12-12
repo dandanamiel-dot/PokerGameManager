@@ -6,8 +6,6 @@ struct PlayerGameDetailSheet: View {
     let playerSession: PlayerSession
     let currencySymbol: String
     
-    @Environment(\.dismiss) private var dismiss
-    
     // MARK: - Computed props
     private var playerName: String {
         playerSession.player?.name ?? "Unknown"
@@ -32,39 +30,28 @@ struct PlayerGameDetailSheet: View {
 
     // MARK: - Body
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
-            
-            VStack(spacing: 0) {
-                // MARK: Handle bar
-                Capsule()
-                    .fill(Color.white.opacity(0.2))
-                    .frame(width: 40, height: 4)
-                    .padding(.top, 12)
+        ScrollView {
+            VStack(spacing: 20) {
+                // MARK: - Header card
+                headerCard
                 
-                ScrollView {
-                    VStack(spacing: 20) {
-                        // MARK: - Header card
-                        headerCard
-                        
-                        // MARK: - Stats row
-                        statsRow
-                        
-                        // MARK: - Buy-in timeline chart (only if > 1 buy-in)
-                        if sortedBuyIns.count > 1 {
-                            buyInSparkline
-                        }
-                        
-                        // MARK: - Buy-in activity list
-                        activityList
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 40)
+                // MARK: - Stats row
+                statsRow
+                
+                // MARK: - Buy-in timeline chart (only if > 1 buy-in)
+                if sortedBuyIns.count > 1 {
+                    buyInSparkline
                 }
+                
+                // MARK: - Buy-in activity list
+                activityList
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 40)
         }
+        .appSheet(title: playerName, cancelTitle: "Done")
         .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.hidden)
+        .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
         .presentationBackground(AppTheme.background)
     }
@@ -125,7 +112,7 @@ struct PlayerGameDetailSheet: View {
                 icon: "plus.circle.fill",
                 iconColor: AppTheme.accent,
                 label: "Total Buy-In",
-                value: "\(currencySymbol)\(String(format: "%.0f", playerSession.totalBuyIn))"
+                value: Money.format(playerSession.totalBuyIn, symbol: currencySymbol)
             )
             
             if playerSession.hasCashedOut {
@@ -133,21 +120,21 @@ struct PlayerGameDetailSheet: View {
                     icon: "arrow.right.circle.fill",
                     iconColor: AppTheme.textSecondary,
                     label: "Cashed Out",
-                    value: "\(currencySymbol)\(String(format: "%.0f", playerSession.cashOut ?? 0))"
+                    value: Money.format(playerSession.cashOut ?? 0, symbol: currencySymbol)
                 )
                 
                 statCell(
                     icon: netResult >= 0 ? "arrow.up.right.circle.fill" : "arrow.down.right.circle.fill",
                     iconColor: netResult >= 0 ? AppTheme.profit : AppTheme.loss,
                     label: "Net Result",
-                    value: "\(netResult >= 0 ? "+" : "")\(currencySymbol)\(String(format: "%.0f", netResult))",
+                    value: Money.signed(netResult, symbol: currencySymbol),
                     valueColor: netResult >= 0 ? AppTheme.profit : AppTheme.loss
                 )
             } else {
                 statCell(
                     icon: "number.circle.fill",
                     iconColor: AppTheme.textSecondary,
-                    label: "Buy-ins",
+                    label: playerSession.buyIns.count == 1 ? "Buy-in" : "Buy-ins",
                     value: "\(playerSession.buyIns.count)"
                 )
             }
@@ -163,6 +150,8 @@ struct PlayerGameDetailSheet: View {
             Text(value)
                 .font(.headline.bold())
                 .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
@@ -214,7 +203,7 @@ struct PlayerGameDetailSheet: View {
                         .foregroundStyle(Color.white.opacity(0.1))
                     AxisValueLabel {
                         if let v = value.as(Double.self) {
-                            Text("\(currencySymbol)\(Int(v))")
+                            Text(Money.format(v, symbol: currencySymbol))
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textSecondary)
                         }
@@ -316,7 +305,7 @@ struct PlayerGameDetailSheet: View {
                         .foregroundStyle(.white)
                     Spacer()
                     if let amt = amount {
-                        Text("\(currencySymbol)\(String(format: "%.0f", amt))")
+                        Text(Money.format(amt, symbol: currencySymbol))
                             .font(.subheadline.bold())
                             .foregroundStyle(iconColor)
                     }

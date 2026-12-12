@@ -14,8 +14,8 @@ struct OnboardingView: View {
         ),
         OnboardingPage(
             icon: "person.3.fill",
-            title: "Groups vs.\nQuick Start",
-            description: "**Quick Start** — solo or local play. No account needed.\n\n**Groups** — invite friends with a shared code to track games, stats, and settlements together.",
+            title: "Groups, Quick Start\nand Join",
+            description: "**Groups** — your regular crew. Share the group code once; games, players and currency are set up for everyone.\n\n**Quick Start** — play right away on this phone.\n\n**Join** — got a code from a friend? Group codes have letters, game codes are 6 digits; enter either under Join.",
             accentColor: Color.blue
         ),
         OnboardingPage(
@@ -107,7 +107,7 @@ struct OnboardingView: View {
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.white)
 
-                Text((try? AttributedString(markdown: page.description)) ?? AttributedString(page.description))
+                Text((try? AttributedString(markdown: page.description, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(page.description))
                     .font(.body)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(AppTheme.textSecondary)
