@@ -4,6 +4,9 @@ import UIKit
 
 struct LandingView: View {
     let firebaseService = FirebaseService.shared
+    @Environment(\.modelContext) private var modelContext
+    /// Shown when the open group was deleted or you were removed from it
+    @State private var lostGroup: LostGroupNotice?
     @State private var userGroups: [PokerGroup] = []
     
     @State private var showCreateGroup = false
@@ -26,6 +29,27 @@ struct LandingView: View {
             }
             .onReceive(firebaseService.$currentUserId) { uid in
                 accountChanged(to: uid)
+            }
+            .onReceive(firebaseService.$lostGroupNotice) { notice in
+                guard let notice else { return }
+                firebaseService.lostGroupNotice = nil
+                if notice.wasDeleted {
+                    LocalGroupData.moveToQuickStart(groupId: notice.groupId, in: modelContext)
+                }
+                if selectedGroup?.groupId == notice.groupId {
+                    withAnimation(.spring(response: 0.4)) {
+                        selectedGroup = nil
+                    }
+                }
+                lostGroup = notice
+            }
+            .alert(
+                lostGroup?.wasDeleted == true ? "Group Deleted" : "Removed from Group",
+                isPresented: .init(get: { lostGroup != nil }, set: { if !$0 { lostGroup = nil } })
+            ) {
+                Button("OK", role: .cancel) { lostGroup = nil }
+            } message: {
+                Text(lostGroup?.message ?? "")
             }
     }
     

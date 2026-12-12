@@ -48,6 +48,11 @@ struct MainTabView: View {
                 .padding(.bottom, 20)
         }
         .onAppear {
+            // Keep the open group (members, settings) live, and notice if it
+            // is deleted or you are removed on another phone
+            if let gId = group?.groupId, gId != "local" {
+                firebaseService.listenToGroup(groupId: gId)
+            }
             syncGroupMembersToPlayers()
             startHistorySync()
         }

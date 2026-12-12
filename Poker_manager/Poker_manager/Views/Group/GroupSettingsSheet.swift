@@ -152,6 +152,7 @@ struct GroupSettingsSheet: View {
                 firebaseService.deleteGroup(groupId: group.groupId) { result in
                     switch result {
                     case .success:
+                        LocalGroupData.moveToQuickStart(groupId: group.groupId, in: modelContext)
                         dismiss()
                         notifyGroupGone()
                     case .failure(let error):
