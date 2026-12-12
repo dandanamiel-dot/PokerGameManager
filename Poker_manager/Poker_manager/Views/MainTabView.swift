@@ -74,7 +74,7 @@ struct MainTabView: View {
             guard groupChanged || members != lastSyncedMembers else { return }
             lastSyncedGroupId = newGroupId
             lastSyncedMembers = members
-            syncGroupMembersToPlayers()
+            syncGroupMembersToPlayers(using: newGroup)
             if groupChanged {
                 startHistorySync()
             }
@@ -89,9 +89,11 @@ struct MainTabView: View {
     
     /// Creates local SwiftData Player records for each group member
     /// that doesn't already have a corresponding Player entry.
-    private func syncGroupMembersToPlayers() {
+    /// `using` is the new value from the activeGroup publisher, which fires
+    /// before `firebaseService.activeGroup` itself is updated.
+    private func syncGroupMembersToPlayers(using latest: PokerGroup? = nil) {
         // Use the live activeGroup (which updates via Firebase listener) or fall back to initial group
-        guard let activeGroup = firebaseService.activeGroup ?? group else { return }
+        guard let activeGroup = latest ?? firebaseService.activeGroup ?? group else { return }
         let gId = activeGroup.groupId
         guard gId != "local" else { return }
         
