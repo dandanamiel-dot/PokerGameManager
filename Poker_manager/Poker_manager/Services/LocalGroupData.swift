@@ -18,8 +18,15 @@ enum LocalGroupData {
                 game.sharedSyncedAt = nil
                 game.sharedDirtyAt = nil
                 if game.status == .active {
+                    // Cut short by the delete: players still at the table
+                    // break even rather than counting as losing everything
+                    for ps in game.playerSessions where ps.cashOut == nil {
+                        ps.cashOut = ps.totalBuyIn
+                    }
                     game.status = .completed
                     game.endedAt = Date()
+                    let note = "Ended when the group was deleted."
+                    game.notes = [game.notes, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
                 }
             }
             let localNames = Set(try context.fetch(FetchDescriptor<Player>(predicate: #Predicate { $0.groupId == "local" })).map { $0.name.lowercased() })

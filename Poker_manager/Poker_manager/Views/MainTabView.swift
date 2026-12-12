@@ -10,6 +10,8 @@ struct MainTabView: View {
     private let firebaseService = FirebaseService.shared
     @State private var selectedTab = 0
     @State private var lastSyncedGroupId: String?
+    /// Members last synced into local players, to notice joins and rejoins
+    @State private var lastSyncedMembers: [String] = []
     
     /// Currency symbol: from group if available, otherwise default ₪
     var currencySymbol: String {
@@ -64,12 +66,18 @@ struct MainTabView: View {
             startHistorySync()
         }
         .onReceive(firebaseService.$activeGroup) { newGroup in
-            // Only sync when the group ID actually changes to avoid spurious SwiftData mutations
+            // Sync players when the group or its member list changes, not on
+            // every group update, to avoid spurious SwiftData mutations
             let newGroupId = newGroup?.groupId
-            guard newGroupId != lastSyncedGroupId else { return }
+            let members = (newGroup?.memberNames.values.map { $0.lowercased() } ?? []).sorted()
+            let groupChanged = newGroupId != lastSyncedGroupId
+            guard groupChanged || members != lastSyncedMembers else { return }
             lastSyncedGroupId = newGroupId
+            lastSyncedMembers = members
             syncGroupMembersToPlayers()
-            startHistorySync()
+            if groupChanged {
+                startHistorySync()
+            }
         }
     }
     

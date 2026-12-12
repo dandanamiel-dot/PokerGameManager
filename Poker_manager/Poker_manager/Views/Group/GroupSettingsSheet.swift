@@ -9,7 +9,7 @@ struct GroupSettingsSheet: View {
     var onGroupGone: (() -> Void)? = nil
     
     @Environment(\.modelContext) private var modelContext
-    let firebaseService = FirebaseService.shared
+    @ObservedObject private var firebaseService = FirebaseService.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showLeaveConfirmation = false
     @State private var showDeleteConfirmation = false

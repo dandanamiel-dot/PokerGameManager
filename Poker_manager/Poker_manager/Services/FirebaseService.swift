@@ -643,7 +643,6 @@ class FirebaseService: ObservableObject {
         dispatch.enter()
         db.collection("rooms")
             .whereField("groupId", isEqualTo: groupId)
-            .whereField("status", isEqualTo: "active")
             .getDocuments { [weak self] snapshot, _ in
                 let mine = (snapshot?.documents ?? []).filter { ($0.data()["hostId"] as? String) == hostId }
                 for doc in mine {
