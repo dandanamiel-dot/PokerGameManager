@@ -49,8 +49,9 @@ enum RoomHistoryImporter {
                 buyIn.timestamp = event.timestamp
             }
             ps.cashOut = snapshot.cashOut
+            // Final counts from End Game have no cash-out time, as on the host's phone
             if let cashOutEvent = room.buyInTimeline.first(where: { $0.id == RoomReducer.cashOutEventId(for: snapshot.id) }),
-               room.endedAt.map({ cashOutEvent.timestamp < $0 }) ?? true {
+               !RoomReducer.isFinalCount(cashOutEvent, in: room) {
                 ps.cashOutTime = cashOutEvent.timestamp
             }
             if let first = ps.buyIns.map(\.timestamp).min() {

@@ -21,7 +21,9 @@ struct HomeView: View {
     @State private var showDeleteGameAlert = false
     @State private var showSettings = false
     /// Watching someone else's live game (joined by game code, not hosting)
-    @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom != nil
+    /// Only while that game is still running; a finished game stays in the
+    /// Live tab until it is closed, but isn't "live" any more.
+    @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom?.isActive == true
     @State private var isHost: Bool = FirebaseService.shared.isHost
 
     init(group: PokerGroup?, currencySymbol: String, groupId: String, onExit: (() -> Void)? = nil, onSeeAllGames: (() -> Void)? = nil, onOpenTable: (() -> Void)? = nil) {
@@ -214,7 +216,7 @@ struct HomeView: View {
             Text("This will permanently delete all session data. This cannot be undone.")
         }
         .onReceive(firebaseService.$activeRoom) { room in
-            hasActiveRoom = room != nil
+            hasActiveRoom = room?.isActive == true
         }
         .onReceive(firebaseService.$isHost) { hostValue in
             isHost = hostValue
@@ -332,10 +334,12 @@ struct HomeView: View {
         }
     }
 
+    /// Same as Re-open on the game screen: also re-opens its live room (so
+    /// co-admins follow and the room doesn't end it again here) and clears
+    /// the final counts so they can be entered again.
     private func reopenGame(_ game: GameSession) {
         withAnimation {
-            game.status = .active
-            game.endedAt = nil
+            GameViewModel(modelContext: modelContext, session: game).reopenGame()
         }
     }
 

@@ -203,8 +203,8 @@ struct HistoryView: View {
     
     private func reopenGame(_ game: GameSession) {
         withAnimation {
-            game.status = .active
-            game.endedAt = nil
+            // Same path as Home: re-opens the live room and clears final counts
+            GameViewModel(modelContext: modelContext, session: game).reopenGame()
         }
     }
     

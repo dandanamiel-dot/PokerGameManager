@@ -34,6 +34,9 @@ struct PastActivitiesSheet: View {
                                     .padding(.vertical, 2)
                             }
                         }
+                        // Same column width for the last (pulsing, smaller)
+                        // dot, so its text lines up with the rows above
+                        .frame(width: 12)
                         
                         // Event content
                         Text(event.attributedDescription(currencySymbol: currencySymbol))

@@ -15,6 +15,9 @@ struct LiveGameTabView: View {
     @State private var groupLiveRooms: [GameRoom] = []
     @State private var joiningCode: String?
     @State private var joinError: String?
+    /// The local game on this tab. Kept after it ends, so the host sees the
+    /// finished game and its settlement (as co-admins do) until they close it.
+    @State private var shownGameId: UUID?
     
     init(groupId: String, currencySymbol: String = "₪") {
         self.groupId = groupId
@@ -29,12 +32,23 @@ struct LiveGameTabView: View {
         allGames.first { $0.status == .active }
     }
     
+    /// The running game, or the one that just finished here until it's closed.
+    private var displayedGame: GameSession? {
+        if let activeGame { return activeGame }
+        guard let shownGameId else { return nil }
+        return allGames.first { $0.id == shownGameId }
+    }
+    
     var body: some View {
         Group {
-            if let game = activeGame {
-                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol)
-                    // A new game needs a new view model, not the last game's
-                    .id(game.persistentModelID)
+            if let game = displayedGame {
+                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol) {
+                    // Close Game: the finished game stays in History
+                    withAnimation { shownGameId = nil }
+                }
+                // A new game needs a new view model, not the last game's.
+                // The same game keeps its screen when it ends or re-opens.
+                .id(game.persistentModelID)
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()
@@ -125,12 +139,28 @@ struct LiveGameTabView: View {
             // Our own hosted game already shows as the game screen
             groupLiveRooms = rooms.filter { $0.hostId != firebaseService.currentUserId }
         }
+        .onChange(of: activeGame?.id, initial: true) { _, id in
+            if let id { shownGameId = id }
+        }
         .onReceive(firebaseService.$activeRoom) { room in
             hasActiveRoom = room != nil
+            followHostedRoom(room)
         }
         .onReceive(firebaseService.$isHost) { hostValue in
             isHost = hostValue
         }
+    }
+    
+    /// The host's game screen merges co-admin changes while it's on this tab.
+    /// Once it's gone (the game ended and was closed), the local game keeps
+    /// following its room from here, so a co-admin re-opening the game brings
+    /// it back on the host's phone instead of leaving it ended there.
+    private func followHostedRoom(_ room: GameRoom?) {
+        guard let room, room.hostId == firebaseService.currentUserId,
+              let game = allGames.first(where: { $0.roomCode == room.roomCode }),
+              game.id != displayedGame?.id else { return }
+        GameViewModel(modelContext: modelContext, session: game)
+            .mergeRemote(room, currentUserId: firebaseService.currentUserId)
     }
     
     /// A real group (not Quick Start), whose live games are listed above.

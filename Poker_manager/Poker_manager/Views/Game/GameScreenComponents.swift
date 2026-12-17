@@ -125,11 +125,35 @@ struct GameActionBar: View {
     }
 }
 
-/// "Game Completed" badge with a button that opens the settlement.
+/// "Game Completed" badge with a button that opens the settlement, and on
+/// the Live tab a "Close Game" button that clears the tab once everyone has
+/// seen the results (the game stays in History).
 struct GameCompletedBar: View {
     let onSettlement: () -> Void
+    var onClose: (() -> Void)? = nil
 
     var body: some View {
+        VStack(spacing: 12) {
+            badgeAndSettlement
+
+            if let onClose {
+                Button(action: onClose) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "xmark.circle")
+                        Text("Close Game")
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 16)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var badgeAndSettlement: some View {
         HStack(spacing: 12) {
             HStack {
                 Image(systemName: "checkmark.circle.fill")
@@ -233,17 +257,26 @@ extension PotTimelinePoint {
         }
     }
 
+    /// Same meaning as the local version above: buy-ins and mid-game
+    /// cash-outs only. Final counts entered with End Game are left out, so a
+    /// finished game's line stops at the final pot instead of dropping to 0.
     static func points(for room: GameRoom) -> [PotTimelinePoint] {
-        room.buyInTimeline.map { event in
-            PotTimelinePoint(
-                id: event.id,
-                time: event.timestamp,
-                total: event.cumulativeTotal,
-                playerName: event.playerName,
-                eventAmount: event.amount,
-                isCashOut: event.isCashOut == true
-            )
-        }
+        var cumulative: Double = 0
+        // The timeline is kept in time order (see RoomReducer.recompute)
+        return room.buyInTimeline
+            .filter { !RoomReducer.isFinalCount($0, in: room) }
+            .map { event in
+                let isCashOut = event.isCashOut == true
+                cumulative += isCashOut ? -event.amount : event.amount
+                return PotTimelinePoint(
+                    id: event.id,
+                    time: event.timestamp,
+                    total: cumulative,
+                    playerName: event.playerName,
+                    eventAmount: event.amount,
+                    isCashOut: isCashOut
+                )
+            }
     }
 }
 
@@ -524,6 +557,17 @@ enum ActivityEventType {
     case buyIn(amount: Double)
     case cashOut(amount: Double)
     case ended
+
+    /// Order of events at the same moment: joining comes before that
+    /// player's first buy-in, and the game ends last.
+    var sortRank: Int {
+        switch self {
+        case .joined: return 0
+        case .buyIn: return 1
+        case .cashOut: return 2
+        case .ended: return 3
+        }
+    }
 }
 
 struct ActivityEvent: Identifiable {
@@ -531,11 +575,17 @@ struct ActivityEvent: Identifiable {
     let time: Date
     let playerName: String
     let type: ActivityEventType
-    /// Admin who recorded it, for live games
-    var recordedBy: String? = nil
 }
 
+// The host's phone builds the feed from its local game and everyone else
+// from the room. Both list the same kinds of events: each player joining
+// (with their first buy-in), buy-ins, mid-game cash-outs and the end of the
+// game. Final chip counts entered with End Game aren't listed as cash-outs.
 extension ActivityEvent {
+    private static func chronological(_ events: [ActivityEvent]) -> [ActivityEvent] {
+        events.sorted { ($0.time, $0.type.sortRank) < ($1.time, $1.type.sortRank) }
+    }
+
     static func events(for session: GameSession) -> [ActivityEvent] {
         var allEvents: [ActivityEvent] = []
         for ps in session.playerSessions {
@@ -551,22 +601,28 @@ extension ActivityEvent {
         if session.status == .completed, let endedAt = session.endedAt {
             allEvents.append(ActivityEvent(time: endedAt, playerName: "Game", type: .ended))
         }
-        return allEvents.sorted { $0.time < $1.time }
+        return chronological(allEvents)
     }
 
     static func events(for room: GameRoom) -> [ActivityEvent] {
-        var allEvents: [ActivityEvent] = room.buyInTimeline.map { event in
-            ActivityEvent(
-                time: event.timestamp,
-                playerName: event.playerName,
-                type: event.isCashOut == true ? .cashOut(amount: event.amount) : .buyIn(amount: event.amount),
-                recordedBy: event.recordedBy
-            )
+        var allEvents: [ActivityEvent] = []
+        var joined = Set<String>()
+        for event in room.buyInTimeline where !RoomReducer.isFinalCount(event, in: room) {
+            if event.isCashOut == true {
+                allEvents.append(ActivityEvent(time: event.timestamp, playerName: event.playerName, type: .cashOut(amount: event.amount)))
+                continue
+            }
+            // A player joins with their first buy-in, as on the host's phone
+            let playerKey = event.playerId ?? event.playerName.lowercased()
+            if joined.insert(playerKey).inserted {
+                allEvents.append(ActivityEvent(time: event.timestamp, playerName: event.playerName, type: .joined))
+            }
+            allEvents.append(ActivityEvent(time: event.timestamp, playerName: event.playerName, type: .buyIn(amount: event.amount)))
         }
         if !room.isActive, let endedAt = room.endedAt {
             allEvents.append(ActivityEvent(time: endedAt, playerName: "Game", type: .ended))
         }
-        return allEvents.sorted { $0.time < $1.time }
+        return chronological(allEvents)
     }
 
     func attributedDescription(currencySymbol: String) -> AttributedString {
@@ -585,13 +641,7 @@ extension ActivityEvent {
             return AttributedString("Game ended")
         }
 
-        var result = name + AttributedString(action)
-        if let recordedBy, !recordedBy.isEmpty {
-            var by = AttributedString(" · by \(recordedBy)")
-            by.font = .caption
-            result = result + by
-        }
-        return result
+        return name + AttributedString(action)
     }
 }
 

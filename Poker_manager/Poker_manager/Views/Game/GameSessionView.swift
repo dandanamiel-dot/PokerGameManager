@@ -26,11 +26,14 @@ struct GameSessionView: View {
     @State private var actionError: String?
     private var isEmbedded: Bool
     private let currencySymbol: String
+    /// Live tab only: takes a finished game off the tab (it stays in History)
+    private let onClose: (() -> Void)?
 
-    init(session: GameSession, modelContext: ModelContext, isEmbedded: Bool = false, currencySymbol: String = "₪") {
+    init(session: GameSession, modelContext: ModelContext, isEmbedded: Bool = false, currencySymbol: String = "₪", onClose: (() -> Void)? = nil) {
         _viewModel = StateObject(wrappedValue: GameViewModel(modelContext: modelContext, session: session))
         self.isEmbedded = isEmbedded
         self.currencySymbol = currencySymbol
+        self.onClose = onClose
     }
 
     private var session: GameSession { viewModel.activeSession }
@@ -64,9 +67,10 @@ struct GameSessionView: View {
                                 onEnd: { showEndGame = true }
                             )
                         } else {
-                            GameCompletedBar {
-                                viewModel.showSettlementView = true
-                            }
+                            GameCompletedBar(
+                                onSettlement: { viewModel.showSettlementView = true },
+                                onClose: onClose
+                            )
                         }
 
                         if chartData.count > 1 {
@@ -108,11 +112,9 @@ struct GameSessionView: View {
         }
         .sheet(isPresented: $showEndGame, onDismiss: refreshChart) {
             EndGameSheet(players: endGamePlayers, currencySymbol: currencySymbol) { counts in
-                // The live room is updated by the view model
+                // The live room is updated by the view model. The settlement
+                // opens when the status changes (see onChange below).
                 viewModel.endGame(finalChipCounts: counts)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    viewModel.showSettlementView = true
-                }
             }
         }
         .sheet(isPresented: $viewModel.showSettlementView) {
@@ -178,6 +180,17 @@ struct GameSessionView: View {
         .onChange(of: viewModel.activeSession.totalPot) { _, _ in
             refreshChart()
         }
+        .onChange(of: viewModel.activeSession.status) { oldStatus, newStatus in
+            // Ended here or by a co-admin on another phone: show who pays
+            // whom, the same on every admin's phone
+            refreshChart()
+            guard oldStatus == .active, newStatus == .completed else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if viewModel.activeSession.status == .completed {
+                    viewModel.showSettlementView = true
+                }
+            }
+        }
         .alert("Save Error", isPresented: .init(
             get: { viewModel.saveError != nil },
             set: { if !$0 { viewModel.saveError = nil } }
@@ -239,6 +252,14 @@ struct GameSessionView: View {
                     }
                 } label: {
                     Label("Re-open Game", systemImage: "arrow.uturn.backward")
+                }
+            }
+
+            if !isActive, let onClose {
+                Divider()
+
+                Button(action: onClose) {
+                    Label("Close Game", systemImage: "xmark.circle")
                 }
             }
         } label: {

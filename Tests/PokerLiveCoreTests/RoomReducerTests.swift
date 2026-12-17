@@ -169,6 +169,67 @@ final class RoomReducerTests: XCTestCase {
         XCTAssertNoThrow(try RoomReducer.apply(buyIn("b2", player: "p1", name: "Dan", 100), to: room, by: host, actorName: nil, at: t0))
     }
 
+    func testReopenClearsFinalCountsButKeepsMidGameCashOuts() throws {
+        // Dan leaves mid-game; Avi and Noa are counted when a co-admin ends it.
+        var room = try run([
+            (.addAdmin(uid: coAdmin, name: "Avi"), host),
+            (buyIn("b1", player: "p1", name: "Dan", 100), host),
+            (buyIn("b2", player: "p2", name: "Avi", 100), host),
+            (buyIn("b3", player: "p3", name: "Noa", 100), host),
+            (.cashOut(playerId: "p1", amount: 40), host),
+            (.endGame(finalCashOuts: ["p2": 200, "p3": 60]), coAdmin),
+        ], on: makeRoom())
+        let finalCount = try XCTUnwrap(room.buyInTimeline.first(where: { $0.id == RoomReducer.cashOutEventId(for: "p2") }))
+        let midGame = try XCTUnwrap(room.buyInTimeline.first(where: { $0.id == RoomReducer.cashOutEventId(for: "p1") }))
+        XCTAssertTrue(RoomReducer.isFinalCount(finalCount, in: room))
+        XCTAssertFalse(RoomReducer.isFinalCount(midGame, in: room))
+
+        room = try RoomReducer.apply(.reopen, to: room, by: coAdmin, actorName: nil, at: t0.addingTimeInterval(100))
+
+        XCTAssertTrue(room.isActive)
+        XCTAssertEqual(room.players.map(\.cashOut), [40, nil, nil], "only the mid-game cash-out survives")
+        XCTAssertEqual(room.totalPot, 260, "chips still on the table are back in the pot")
+        XCTAssertEqual(room.buyInTimeline.filter { $0.isCashOut == true }.map(\.playerId), ["p1"])
+
+        // The counts can be corrected and the game ended again.
+        room = try RoomReducer.apply(.endGame(finalCashOuts: ["p2": 150, "p3": 110]), to: room, by: host, actorName: nil, at: t0.addingTimeInterval(200))
+        XCTAssertFalse(room.isActive)
+        XCTAssertEqual(room.players.map(\.profitLoss), [-60, 50, 10])
+        XCTAssertEqual(room.totalPot, 0)
+    }
+
+    func testReopenAfterEndingWithNoCountsLeavesTimelineAlone() throws {
+        var room = try run([
+            (buyIn("b1", player: "p1", name: "Dan", 100), host),
+            (.cashOut(playerId: "p1", amount: 100), host),
+            (.endGame(finalCashOuts: [:]), host),
+        ], on: makeRoom())
+        let timeline = room.buyInTimeline
+        room = try RoomReducer.apply(.reopen, to: room, by: host, actorName: nil, at: t0.addingTimeInterval(100))
+        XCTAssertEqual(room.buyInTimeline, timeline)
+        XCTAssertEqual(room.players[0].cashOut, 100)
+    }
+
+    func testOnlyCountsStampedWithTheEndAreFinal() throws {
+        let room = try run([
+            (buyIn("b1", player: "p1", name: "Dan", 100), host),
+            (.endGame(finalCashOuts: ["p1": 100]), host),
+        ], on: makeRoom())
+        let endedAt = try XCTUnwrap(room.endedAt)
+        let final = try XCTUnwrap(room.buyInTimeline.last)
+        XCTAssertTrue(RoomReducer.isFinalCount(final, in: room))
+
+        // A mid-game cash-out from a phone whose clock runs a little ahead
+        var skewed = final
+        skewed.timestamp = endedAt.addingTimeInterval(3)
+        XCTAssertFalse(RoomReducer.isFinalCount(skewed, in: room))
+
+        // Nothing is a final count while the game is running
+        var running = room
+        running.status = "active"
+        XCTAssertFalse(RoomReducer.isFinalCount(final, in: running))
+    }
+
     func testLegacyRoomIsReadOnlyForNewActions() {
         var legacy = makeRoom()
         legacy.schemaVersion = nil

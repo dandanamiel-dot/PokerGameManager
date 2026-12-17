@@ -104,9 +104,19 @@ class GameViewModel: ObservableObject {
     func reopenGame() {
         activeSession.status = .active
         activeSession.endedAt = nil
+        clearFinalCounts()
         saveContext()
         objectWillChange.send()
         publish(.reopen)
+    }
+    
+    /// Final chip counts entered when the game ended are stored as cash-outs
+    /// without a time. Re-opening puts those players back at the table so
+    /// their counts can be entered again; mid-game cash-outs stay.
+    private func clearFinalCounts() {
+        for ps in activeSession.playerSessions where ps.cashOutTime == nil && ps.cashOut != nil {
+            ps.cashOut = nil
+        }
     }
     
     /// Cash out a player mid-game
@@ -128,11 +138,35 @@ class GameViewModel: ObservableObject {
         saveContext()
     }
     
+    /// Status ("active"/"completed") this phone set on a room with End Game
+    /// or Re-open, until the room reports it back. Shared by every view model
+    /// (the game screen and LiveGameTabView's observer) so a room snapshot
+    /// that is older than our own change never undoes it.
+    private static var expectedRoomStatus: [String: String] = [:]
+    
     /// Send a local change to the live room, if this game is shared.
     private func publish(_ action: RoomAction) {
         let firebase = FirebaseService.shared
         guard let code = activeSession.roomCode, firebase.roomCode == code, firebase.isAdmin else { return }
-        firebase.perform(action)
+        let status: String?
+        switch action {
+        case .endGame: status = "completed"
+        case .reopen: status = "active"
+        default: status = nil
+        }
+        guard let status else {
+            firebase.perform(action)
+            return
+        }
+        GameViewModel.expectedRoomStatus[code] = status
+        firebase.perform(action) { error in
+            // Keep waiting only while it's queued to retry offline. Once it
+            // has landed (or was rejected) the room is the source of truth.
+            let queued = error != nil && !(error is RoomActionError) && firebase.hasPendingActions
+            if !queued, GameViewModel.expectedRoomStatus[code] == status {
+                GameViewModel.expectedRoomStatus[code] = nil
+            }
+        }
     }
     
     /// The id this player has in the live room. Usually the local player id,
@@ -147,12 +181,22 @@ class GameViewModel: ObservableObject {
     /// Bring in changes a co-admin made on another phone. Our own writes are
     /// already applied locally, so snapshots we wrote are skipped.
     func mergeRemote(_ room: GameRoom, currentUserId: String?) {
+        guard room.supportsSharedControl, room.roomCode == activeSession.roomCode else { return }
+        
+        // Our own End Game / Re-open has landed once the room shows it.
+        let expectedStatus = GameViewModel.expectedRoomStatus[room.roomCode]
+        if expectedStatus == room.status {
+            GameViewModel.expectedRoomStatus[room.roomCode] = nil
+        }
+        
         // While our own changes are still queued, the room is behind us;
         // wait for them to land rather than merging an older state.
         guard !FirebaseService.shared.hasPendingActions,
-              room.supportsSharedControl,
-              room.roomCode == activeSession.roomCode,
               let author = room.updatedBy, author != currentUserId else { return }
+        
+        // Our own End Game / Re-open hasn't reached the room yet, so its
+        // status and final counts are older than this phone's.
+        let statusPending = expectedStatus != nil && expectedStatus != room.status
         
         var changed = false
         let knownBuyInIds = Set(activeSession.playerSessions.flatMap { $0.buyIns.map { $0.id.uuidString } })
@@ -160,33 +204,47 @@ class GameViewModel: ObservableObject {
         for event in room.buyInTimeline where event.isCashOut != true && !knownBuyInIds.contains(event.id) {
             guard let playerId = event.playerId,
                   let snapshot = room.players.first(where: { $0.id == playerId }) else { continue }
-            let ps = localPlayerSession(for: snapshot)
+            let ps = localPlayerSession(for: snapshot, joinedAt: event.timestamp)
             let buyIn = ps.addBuyIn(amount: event.amount)
             buyIn.id = UUID(uuidString: event.id) ?? UUID()
             buyIn.timestamp = event.timestamp
             changed = true
         }
         
-        for snapshot in room.players {
-            guard snapshot.cashOut != nil, let ps = existingPlayerSession(for: snapshot), ps.cashOut != snapshot.cashOut else { continue }
-            ps.cashOut = snapshot.cashOut
-            let event = room.buyInTimeline.first { $0.id == RoomReducer.cashOutEventId(for: snapshot.id) }
-            if let event, room.endedAt.map({ event.timestamp < $0 }) ?? true {
-                ps.cashOutTime = event.timestamp
-            } else {
-                ps.cashOutTime = nil
+        for snapshot in room.players where !statusPending {
+            guard let ps = existingPlayerSession(for: snapshot) else { continue }
+            if let cashOut = snapshot.cashOut {
+                let event = room.buyInTimeline.first { $0.id == RoomReducer.cashOutEventId(for: snapshot.id) }
+                // Final chip counts have no cash-out time, as when ended here
+                var midGameTime: Date? = nil
+                if let event, !RoomReducer.isFinalCount(event, in: room) {
+                    midGameTime = event.timestamp
+                }
+                guard ps.cashOut != cashOut || (ps.cashOutTime == nil) != (midGameTime == nil) else { continue }
+                ps.cashOut = cashOut
+                ps.cashOutTime = midGameTime
+                changed = true
+            } else if room.isActive && ps.cashOut != nil && ps.cashOutTime == nil {
+                // The game was re-opened on another phone, which drops the
+                // final counts. Mid-game cash-outs can't be undone, so they stay.
+                ps.cashOut = nil
+                changed = true
             }
-            changed = true
         }
         
-        if !room.isActive && activeSession.status == .active {
-            activeSession.status = .completed
-            activeSession.endedAt = room.endedAt ?? Date()
-            changed = true
-        } else if room.isActive && activeSession.status == .completed {
-            activeSession.status = .active
-            activeSession.endedAt = nil
-            changed = true
+        // Follow the room's status in both directions: a co-admin may end
+        // the game or re-open it.
+        if !statusPending {
+            if !room.isActive && activeSession.status == .active {
+                activeSession.status = .completed
+                activeSession.endedAt = room.endedAt ?? Date()
+                changed = true
+            } else if room.isActive && activeSession.status == .completed {
+                activeSession.status = .active
+                activeSession.endedAt = nil
+                clearFinalCounts()
+                changed = true
+            }
         }
         
         if changed {
@@ -204,7 +262,7 @@ class GameViewModel: ObservableObject {
             ?? activeSession.playerSessions.first { $0.player?.name.caseInsensitiveCompare(snapshot.name) == .orderedSame }
     }
     
-    private func localPlayerSession(for snapshot: PlayerSnapshot) -> PlayerSession {
+    private func localPlayerSession(for snapshot: PlayerSnapshot, joinedAt: Date) -> PlayerSession {
         if let existing = existingPlayerSession(for: snapshot) { return existing }
         
         let player: Player
@@ -219,6 +277,8 @@ class GameViewModel: ObservableObject {
         }
         
         let session = PlayerSession(player: player)
+        // Joined with their first buy-in, as on the phone that recorded it
+        session.joinedAt = joinedAt
         activeSession.playerSessions.append(session)
         modelContext.insert(session)
         return session

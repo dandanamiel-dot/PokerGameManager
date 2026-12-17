@@ -66,36 +66,43 @@ struct SettlementView: View {
 
     private func transferCard(_ transfer: SettlementCalculator.Transfer) -> some View {
         GlowCard {
-            HStack {
+            // Both names get the same width, so the amount and arrow sit in
+            // the middle of the card whatever the names' lengths
+            HStack(spacing: 8) {
                 VStack(alignment: .leading) {
                     Text(transfer.from)
                         .fontWeight(.bold)
                         .foregroundStyle(AppTheme.loss)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("Pays")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                Spacer()
-
-                VStack {
+                VStack(spacing: 4) {
                     Text(Money.format(transfer.amount, symbol: currencySymbol))
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
                     Image(systemName: "arrow.right")
                         .foregroundStyle(AppTheme.accent)
                 }
-
-                Spacer()
+                .multilineTextAlignment(.center)
+                .fixedSize()
 
                 VStack(alignment: .trailing) {
                     Text(transfer.to)
                         .fontWeight(.bold)
                         .foregroundStyle(AppTheme.profit)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text("Receives")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding()
         }

@@ -26,6 +26,9 @@ struct EndGameSheet: View {
     @State private var drafts: [String: String] = [:]
     @State private var didLoadDrafts = false
 
+    /// Room for the keyboard toolbar (arrows + Done) above the keyboard
+    private static let keyboardBarHeight: CGFloat = 52
+
     private var sortedPlayers: [EndGamePlayer] {
         players.sorted { $0.totalBuyIn > $1.totalBuyIn }
     }
@@ -107,13 +110,20 @@ struct EndGameSheet: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
-            if isBalanced {
-                SheetPrimaryButton(title: "Calculate Settlement", icon: "flag.checkered", isEnabled: canConfirm) {
-                    confirm()
+            Group {
+                if isBalanced {
+                    SheetPrimaryButton(title: "Calculate Settlement", icon: "flag.checkered", isEnabled: canConfirm) {
+                        confirm()
+                    }
+                } else {
+                    SheetPrimaryButton(title: "Balance Required (\(mismatchAmount) off)", isEnabled: false) {}
                 }
-            } else {
-                SheetPrimaryButton(title: "Balance Required (\(mismatchAmount) off)", isEnabled: false) {}
             }
+            // The keyboard's arrows/Done bar floats over the bottom of the
+            // sheet without being part of its safe area; keep the button
+            // clear of it while a count is being typed
+            .padding(.bottom, focusedField != nil ? Self.keyboardBarHeight : 0)
+            .background(AppTheme.background)
         }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {

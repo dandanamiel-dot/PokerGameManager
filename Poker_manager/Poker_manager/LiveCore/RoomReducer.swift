@@ -89,6 +89,10 @@ nonisolated enum RoomReducer {
 
         case .reopen:
             if room.isActive { return room }
+            // Final chip counts were recorded as cash-outs when the game
+            // ended. Drop them so those players are back at the table and
+            // their counts can be entered again; real mid-game cash-outs stay.
+            updated.buyInTimeline.removeAll { isFinalCount($0, in: room) }
             updated.status = "active"
             updated.endedAt = nil
             updated.settlement = []
@@ -151,6 +155,19 @@ nonisolated enum RoomReducer {
             return player
         }
     }
+
+    /// A cash-out recorded by ending the game (a final chip count), as
+    /// opposed to a player leaving mid-game. End Game stamps its counts with
+    /// exactly the game's endedAt (so does a room shared from a finished
+    /// local game). Matching the time, rather than "at or after the end",
+    /// keeps a mid-game cash-out from a phone whose clock runs ahead.
+    static func isFinalCount(_ event: BuyInEvent, in room: GameRoom) -> Bool {
+        guard event.isCashOut == true, !room.isActive, let endedAt = room.endedAt else { return false }
+        return abs(event.timestamp.timeIntervalSince(endedAt)) < finalCountTolerance
+    }
+
+    /// Slack for the timestamp round trip through Firestore.
+    private static let finalCountTolerance: TimeInterval = 0.5
 
     private static func setCashOut(_ room: inout GameRoom, playerId: String, amount: Double, at now: Date, actorName: String?) {
         let eventId = cashOutEventId(for: playerId)

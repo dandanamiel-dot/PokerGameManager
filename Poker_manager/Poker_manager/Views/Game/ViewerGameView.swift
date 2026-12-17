@@ -18,9 +18,16 @@ struct ViewerGameView: View {
     @State private var showMembers = false
     @State private var showInvite = false
     @State private var actionError: String?
-    @State private var savedToHistory = false
-    /// Show the settlement once the game we just ended comes back completed
-    @State private var awaitingSettlement = false
+    /// Whether the room was running when last seen, to notice it ending
+    @State private var wasActive: Bool?
+    @State private var selectedPlayer: SelectedPlayer?
+    /// Games in this phone's history that came from a live room: saved
+    /// with "Save to My History" or downloaded from the group's history
+    @Query(filter: #Predicate<GameSession> { $0.roomCode != nil }) private var roomGames: [GameSession]
+
+    private struct SelectedPlayer: Identifiable {
+        let id: String
+    }
 
     private var currencySymbol: String {
         activeRoom?.currencySymbol ?? firebaseService.activeGroup?.currencySymbol ?? "₪"
@@ -61,19 +68,25 @@ struct ViewerGameView: View {
                                     onEnd: { showEndGame = true }
                                 )
                             } else if !room.isActive {
-                                GameCompletedBar {
-                                    showSettlement = true
-                                }
+                                GameCompletedBar(
+                                    onSettlement: { showSettlement = true },
+                                    // Back to the empty Live tab, as on the host's phone
+                                    onClose: { firebaseService.leaveRoom() }
+                                )
                             }
 
-                            if room.buyInTimeline.count > 1 {
-                                PotTimelineChart(points: PotTimelinePoint.points(for: room), currencySymbol: currencySymbol)
+                            let chartPoints = PotTimelinePoint.points(for: room)
+                            if chartPoints.count > 1 {
+                                PotTimelineChart(points: chartPoints, currencySymbol: currencySymbol)
                             }
 
                             GamePlayersList(
                                 players: GamePlayerRowData.rows(for: room),
                                 isActive: room.isActive,
-                                currencySymbol: currencySymbol
+                                currencySymbol: currencySymbol,
+                                onSelect: { id in
+                                    selectedPlayer = SelectedPlayer(id: id)
+                                }
                             )
 
                             if !room.buyInTimeline.isEmpty {
@@ -110,9 +123,14 @@ struct ViewerGameView: View {
         }
         .sheet(isPresented: $showEndGame) {
             if let room = activeRoom {
-                RoomEndGameSheet(room: room, currencySymbol: currencySymbol) {
-                    awaitingSettlement = true
-                }
+                // The settlement opens when the room comes back completed
+                RoomEndGameSheet(room: room, currencySymbol: currencySymbol)
+            }
+        }
+        .sheet(item: $selectedPlayer) { selected in
+            // Built from the live room each time, so it updates while open
+            if let room = activeRoom, let detail = PlayerGameDetail(room: room, playerId: selected.id) {
+                PlayerGameDetailSheet(detail: detail, currencySymbol: currencySymbol)
             }
         }
         .sheet(isPresented: $showMembers) {
@@ -140,17 +158,23 @@ struct ViewerGameView: View {
             isAdmin = firebaseService.isAdmin
             isLive = firebaseService.isLive
             viewers = firebaseService.viewers
-            refreshSavedState()
         }
         .onReceive(firebaseService.$activeRoom) { room in
             activeRoom = room
-            refreshSavedState()
-            if awaitingSettlement, let room, !room.isActive {
-                awaitingSettlement = false
+            guard let room else {
+                wasActive = nil
+                return
+            }
+            // Ended here or by the host / another admin: show who pays whom,
+            // the same on every phone
+            if wasActive == true && !room.isActive {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    showSettlement = true
+                    if activeRoom?.isActive == false {
+                        showSettlement = true
+                    }
                 }
             }
+            wasActive = room.isActive
         }
         .onReceive(firebaseService.$isAdmin) { admin in
             isAdmin = admin
@@ -163,8 +187,6 @@ struct ViewerGameView: View {
         }
         .onReceive(firebaseService.$actionError) { message in
             actionError = message
-            // An end-game the room rejected won't come back completed
-            if message != nil { awaitingSettlement = false }
         }
     }
 
@@ -212,6 +234,7 @@ struct ViewerGameView: View {
             }
 
             if !room.isActive && room.hostId != firebaseService.currentUserId {
+                let savedToHistory = isSaved(room)
                 Button {
                     saveToHistory(room)
                 } label: {
@@ -259,9 +282,10 @@ struct ViewerGameView: View {
 
     // MARK: - History
 
-    private func refreshSavedState() {
-        guard let room = activeRoom else { return }
-        savedToHistory = RoomHistoryImporter.hasSaved(roomCode: room.roomCode, in: modelContext)
+    /// Read from the query so it updates as soon as the game lands in
+    /// history, by any route
+    private func isSaved(_ room: GameRoom) -> Bool {
+        roomGames.contains { $0.roomCode == room.roomCode }
     }
 
     private func saveToHistory(_ room: GameRoom) {
@@ -271,7 +295,6 @@ struct ViewerGameView: View {
                 // Shares it with the group unless the host already has
                 GroupHistorySync.shared.upload(saved, context: modelContext, isEdit: false)
             }
-            savedToHistory = true
         } catch {
             firebaseService.actionError = "Couldn't save this game: \(error.localizedDescription)"
         }
