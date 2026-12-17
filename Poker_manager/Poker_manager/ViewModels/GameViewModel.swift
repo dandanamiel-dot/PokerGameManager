@@ -87,6 +87,8 @@ class GameViewModel: ObservableObject {
     /// Ends the game. Players with a draft cash-out from the end-game sheet
     /// are sent to the live room as their final chip counts.
     func calculateSettlements() {
+        // Record it before saving, so it's re-sent even if the app closes now
+        markPending("completed")
         activeSession.status = .completed
         activeSession.endedAt = Date()
         saveContext()
@@ -106,6 +108,7 @@ class GameViewModel: ObservableObject {
     }
     
     func reopenGame() {
+        markPending("active")
         activeSession.status = .active
         activeSession.endedAt = nil
         clearFinalCounts()
@@ -163,6 +166,11 @@ class GameViewModel: ObservableObject {
         Set(pendingRoomStatus.keys)
     }
     
+    private func markPending(_ status: String) {
+        guard let code = activeSession.roomCode else { return }
+        Self.pendingRoomStatus[code] = status
+    }
+    
     /// Send this game's End Game or Re-open again if the app closed before
     /// the room confirmed it. Does nothing if the game changed since.
     func resendPendingRoomStatus() {
@@ -200,7 +208,11 @@ class GameViewModel: ObservableObject {
             guard firebase.roomCode == nil, firebase.currentUserId != nil, status != nil else { return }
             firebase.joinRoom(code: code) { result in
                 guard case .success = result, firebase.roomCode == code, firebase.isAdmin else {
-                    Self.settle(code: code, status: status)
+                    // Unreachable (offline?): keep it saved to re-send on
+                    // the next launch. Reached but not an admin: drop it.
+                    let unreachable: Bool
+                    if case .failure = result { unreachable = true } else { unreachable = false }
+                    Self.settle(code: code, status: status, keepPending: unreachable)
                     return
                 }
                 self.publish(action)
@@ -227,10 +239,10 @@ class GameViewModel: ObservableObject {
     
     /// The room has answered an End Game / Re-open (or never will): stop
     /// protecting and re-sending it.
-    private static func settle(code: String, status: String?) {
+    private static func settle(code: String, status: String?, keepPending: Bool = false) {
         guard let status else { return }
         if expectedRoomStatus[code] == status { expectedRoomStatus[code] = nil }
-        if pendingRoomStatus[code] == status { pendingRoomStatus[code] = nil }
+        if !keepPending, pendingRoomStatus[code] == status { pendingRoomStatus[code] = nil }
     }
     
     /// The id this player has in the live room. Usually the local player id,

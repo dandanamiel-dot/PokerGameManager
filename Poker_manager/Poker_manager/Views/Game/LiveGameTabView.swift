@@ -144,6 +144,7 @@ struct LiveGameTabView: View {
         .onReceive(firebaseService.$groupLiveRooms) { rooms in
             // Our own hosted game already shows as the game screen
             groupLiveRooms = rooms.filter { $0.hostId != firebaseService.currentUserId }
+            reconnectToReopenedHostedGame(in: rooms)
         }
         .onChange(of: activeGame?.id, initial: true) { _, id in
             if let id { shownGameId = id }
@@ -171,6 +172,23 @@ struct LiveGameTabView: View {
               game.id != displayedGame?.id else { return }
         GameViewModel(modelContext: modelContext, session: game)
             .mergeRemote(room, currentUserId: firebaseService.currentUserId)
+    }
+    
+    /// A co-admin re-opened a game this phone hosts, after this app restarted
+    /// (so it isn't connected to that room). Reconnect; followHostedRoom
+    /// then brings the game back on this phone.
+    private func reconnectToReopenedHostedGame(in rooms: [GameRoom]) {
+        guard firebaseService.roomCode == nil, activeGame == nil,
+              let uid = firebaseService.currentUserId,
+              let room = rooms.first(where: { room in
+                  // Not one whose End Game this phone is still sending,
+                  // and not an old room left running by an older version
+                  room.hostId == uid && room.isActive &&
+                  !GameViewModel.roomCodesWithPendingStatus.contains(room.roomCode) &&
+                  Date().timeIntervalSince(room.lastActivity) < FirebaseService.staleRoomAge &&
+                  allGames.contains { $0.roomCode == room.roomCode && $0.status == .completed }
+              }) else { return }
+        firebaseService.joinRoom(code: room.roomCode) { _ in }
     }
     
     /// An End Game or Re-open that was still being sent when the app closed.

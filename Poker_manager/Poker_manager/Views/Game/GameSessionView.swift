@@ -184,6 +184,10 @@ struct GameSessionView: View {
             // Ended here or by a co-admin on another phone: show who pays
             // whom, the same on every admin's phone
             refreshChart()
+            if newStatus == .active {
+                // Re-opened, maybe by a co-admin: the old settlement is wrong now
+                viewModel.showSettlementView = false
+            }
             guard oldStatus == .active, newStatus == .completed else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 if viewModel.activeSession.status == .completed {
