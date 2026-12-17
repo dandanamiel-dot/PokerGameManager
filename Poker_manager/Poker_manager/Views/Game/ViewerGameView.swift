@@ -37,14 +37,11 @@ struct ViewerGameView: View {
 
             if let room = activeRoom {
                 VStack(spacing: 0) {
+                    // Same header as the host's game in the Live tab: no back
+                    // button; leaving is in the menu
                     ScreenHeader(
                         title: GameScreenStatus.title(isShared: true),
                         subtitle: statusLine(room),
-                        leading: {
-                            HeaderControls.backButton {
-                                firebaseService.leaveRoom()
-                            }
-                        },
                         trailing: { headerMenu(room) }
                     )
 
@@ -83,7 +80,7 @@ struct ViewerGameView: View {
                                 RecentActivitiesFeed(events: ActivityEvent.events(for: room), currencySymbol: currencySymbol)
                             }
                         }
-                        .padding(.bottom, 40)
+                        .padding(.bottom, 100) // room for the tab bar, as on the host's screen
                     }
                 }
             } else {
@@ -222,6 +219,14 @@ struct ViewerGameView: View {
                           systemImage: savedToHistory ? "checkmark.circle.fill" : "tray.and.arrow.down")
                 }
                 .disabled(savedToHistory)
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                firebaseService.leaveRoom()
+            } label: {
+                Label("Leave Game", systemImage: "rectangle.portrait.and.arrow.right")
             }
         } label: {
             HeaderControls.menuLabel
