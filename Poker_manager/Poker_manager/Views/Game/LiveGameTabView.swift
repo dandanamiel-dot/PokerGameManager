@@ -43,7 +43,13 @@ struct LiveGameTabView: View {
         Group {
             if let game = displayedGame {
                 GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol) {
-                    // Close Game: the finished game stays in History
+                    // Close Game: the finished game stays in History. A
+                    // co-admin is also watching the room; leave it too, or
+                    // the finished room's screen shows up behind this one.
+                    if !isHost, let room = firebaseService.activeRoom,
+                       room.roomCode == game.roomCode, !room.isActive {
+                        firebaseService.leaveRoom()
+                    }
                     withAnimation { shownGameId = nil }
                 }
                 // A new game needs a new view model, not the last game's.
@@ -149,6 +155,10 @@ struct LiveGameTabView: View {
         .onReceive(firebaseService.$isHost) { hostValue in
             isHost = hostValue
         }
+        .onReceive(firebaseService.$currentUserId) { uid in
+            guard uid != nil else { return }
+            resendPendingRoomStatus()
+        }
     }
     
     /// The host's game screen merges co-admin changes while it's on this tab.
@@ -161,6 +171,16 @@ struct LiveGameTabView: View {
               game.id != displayedGame?.id else { return }
         GameViewModel(modelContext: modelContext, session: game)
             .mergeRemote(room, currentUserId: firebaseService.currentUserId)
+    }
+    
+    /// An End Game or Re-open that was still being sent when the app closed.
+    private func resendPendingRoomStatus() {
+        let pending = GameViewModel.roomCodesWithPendingStatus
+        guard !pending.isEmpty else { return }
+        for game in allGames {
+            guard let code = game.roomCode, pending.contains(code) else { continue }
+            GameViewModel(modelContext: modelContext, session: game).resendPendingRoomStatus()
+        }
     }
     
     /// A real group (not Quick Start), whose live games are listed above.

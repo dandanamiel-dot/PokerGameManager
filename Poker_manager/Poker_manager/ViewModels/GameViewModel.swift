@@ -91,14 +91,18 @@ class GameViewModel: ObservableObject {
         activeSession.endedAt = Date()
         saveContext()
         GroupHistorySync.shared.upload(activeSession, context: modelContext)
-        
-        var finalCashOuts: [String: Double] = [:]
+        publish(.endGame(finalCashOuts: finalCashOuts()))
+    }
+    
+    /// Final chip counts of players who were still at the table, by room id.
+    private func finalCashOuts() -> [String: Double] {
+        var result: [String: Double] = [:]
         for ps in activeSession.playerSessions where ps.cashOutTime == nil {
             if let player = ps.player, let cashOut = ps.cashOut {
-                finalCashOuts[roomPlayerId(for: player)] = cashOut
+                result[roomPlayerId(for: player)] = cashOut
             }
         }
-        publish(.endGame(finalCashOuts: finalCashOuts))
+        return result
     }
     
     func reopenGame() {
@@ -144,50 +148,89 @@ class GameViewModel: ObservableObject {
     /// that is older than our own change never undoes it.
     private static var expectedRoomStatus: [String: String] = [:]
     
+    /// End Game / Re-open changes not yet confirmed by the room, by room
+    /// code. Saved on the phone so a change still in flight when the app is
+    /// closed is sent again on the next launch.
+    private static let pendingStatusKey = "pendingRoomStatus"
+    
+    private static var pendingRoomStatus: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: pendingStatusKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: pendingStatusKey) }
+    }
+    
+    /// Room codes with an End Game or Re-open still waiting to be sent.
+    static var roomCodesWithPendingStatus: Set<String> {
+        Set(pendingRoomStatus.keys)
+    }
+    
+    /// Send this game's End Game or Re-open again if the app closed before
+    /// the room confirmed it. Does nothing if the game changed since.
+    func resendPendingRoomStatus() {
+        guard let code = activeSession.roomCode,
+              let status = Self.pendingRoomStatus[code] else { return }
+        let localStatus = activeSession.status == .completed ? "completed" : "active"
+        guard status == localStatus else {
+            Self.pendingRoomStatus[code] = nil
+            return
+        }
+        publish(status == "completed" ? .endGame(finalCashOuts: finalCashOuts()) : .reopen)
+    }
+    
     /// Send a local change to the live room, if this game is shared.
     private func publish(_ action: RoomAction) {
         let firebase = FirebaseService.shared
         guard let code = activeSession.roomCode else { return }
-        if firebase.roomCode != code {
-            // End Game / Re-open from History or Home after a restart: this
-            // phone isn't attached to the room any more. Reconnect first, but
-            // never pull it away from another game it is in.
-            guard firebase.roomCode == nil, Self.isStatusAction(action) else { return }
-            firebase.joinRoom(code: code) { [weak self] result in
-                guard case .success = result, let self else { return }
-                if firebase.roomCode == code, firebase.isAdmin {
-                    self.publish(action)
-                }
-            }
-            return
-        }
-        guard firebase.isAdmin else { return }
         let status: String?
         switch action {
         case .endGame: status = "completed"
         case .reopen: status = "active"
         default: status = nil
         }
+        if let status {
+            // Set before reconnecting too, so the room's old status arriving
+            // with the reconnect doesn't undo this change on the phone.
+            GameViewModel.expectedRoomStatus[code] = status
+            GameViewModel.pendingRoomStatus[code] = status
+        }
+        if firebase.roomCode != code {
+            // End Game / Re-open from History or Home after a restart: this
+            // phone isn't attached to the room any more. Reconnect first, but
+            // never pull it away from another game it is in. The view model
+            // is often a temporary one, so the callback keeps it alive.
+            guard firebase.roomCode == nil, firebase.currentUserId != nil, status != nil else { return }
+            firebase.joinRoom(code: code) { result in
+                guard case .success = result, firebase.roomCode == code, firebase.isAdmin else {
+                    Self.settle(code: code, status: status)
+                    return
+                }
+                self.publish(action)
+            }
+            return
+        }
+        guard firebase.isAdmin else {
+            Self.settle(code: code, status: status)
+            return
+        }
         guard let status else {
             firebase.perform(action)
             return
         }
-        GameViewModel.expectedRoomStatus[code] = status
         firebase.perform(action) { error in
             // Keep waiting only while it's queued to retry offline. Once it
             // has landed (or was rejected) the room is the source of truth.
             let queued = error != nil && !(error is RoomActionError) && firebase.hasPendingActions
-            if !queued, GameViewModel.expectedRoomStatus[code] == status {
-                GameViewModel.expectedRoomStatus[code] = nil
+            if !queued {
+                Self.settle(code: code, status: status)
             }
         }
     }
     
-    private static func isStatusAction(_ action: RoomAction) -> Bool {
-        switch action {
-        case .endGame, .reopen: return true
-        default: return false
-        }
+    /// The room has answered an End Game / Re-open (or never will): stop
+    /// protecting and re-sending it.
+    private static func settle(code: String, status: String?) {
+        guard let status else { return }
+        if expectedRoomStatus[code] == status { expectedRoomStatus[code] = nil }
+        if pendingRoomStatus[code] == status { pendingRoomStatus[code] = nil }
     }
     
     /// The id this player has in the live room. Usually the local player id,
