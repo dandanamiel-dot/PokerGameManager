@@ -97,7 +97,11 @@ final class GroupHistorySync {
 
     private func listen(groupId: String) {
         listener?.remove()
-        listener = gamesCollection(groupId).addSnapshotListener { [weak self] snapshot, error in
+        // Metadata changes too: when the local cache is already current the
+        // server sends no new documents, only a metadata update that says the
+        // data is confirmed. Without it hasServerSnapshot never turns true
+        // after a restart and finished games never upload.
+        listener = gamesCollection(groupId).addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
             if let error {
                 print("Group history listener failed: \(error.localizedDescription)")
                 DispatchQueue.main.async {
@@ -110,16 +114,20 @@ final class GroupHistorySync {
             guard let snapshot else { return }
             let games = snapshot.documents.compactMap { try? $0.data(as: SharedGame.self) }
             let fromCache = snapshot.metadata.isFromCache
+            let metadataOnly = snapshot.documentChanges.isEmpty
             DispatchQueue.main.async {
                 guard let self, self.groupId == groupId else { return }
-                self.handle(games, fromCache: fromCache)
+                self.handle(games, fromCache: fromCache, metadataOnly: metadataOnly)
             }
         }
     }
 
-    private func handle(_ games: [SharedGame], fromCache: Bool) {
-        remoteGames = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        applyRemote(games)
+    private func handle(_ games: [SharedGame], fromCache: Bool, metadataOnly: Bool) {
+        // A metadata-only update has the same documents; skip re-applying them.
+        if !metadataOnly || remoteGames.isEmpty {
+            remoteGames = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            applyRemote(games)
+        }
         if !fromCache && !hasServerSnapshot {
             hasServerSnapshot = true
             uploadPending()

@@ -147,7 +147,21 @@ class GameViewModel: ObservableObject {
     /// Send a local change to the live room, if this game is shared.
     private func publish(_ action: RoomAction) {
         let firebase = FirebaseService.shared
-        guard let code = activeSession.roomCode, firebase.roomCode == code, firebase.isAdmin else { return }
+        guard let code = activeSession.roomCode else { return }
+        if firebase.roomCode != code {
+            // End Game / Re-open from History or Home after a restart: this
+            // phone isn't attached to the room any more. Reconnect first, but
+            // never pull it away from another game it is in.
+            guard firebase.roomCode == nil, Self.isStatusAction(action) else { return }
+            firebase.joinRoom(code: code) { [weak self] result in
+                guard case .success = result, let self else { return }
+                if firebase.roomCode == code, firebase.isAdmin {
+                    self.publish(action)
+                }
+            }
+            return
+        }
+        guard firebase.isAdmin else { return }
         let status: String?
         switch action {
         case .endGame: status = "completed"
@@ -166,6 +180,13 @@ class GameViewModel: ObservableObject {
             if !queued, GameViewModel.expectedRoomStatus[code] == status {
                 GameViewModel.expectedRoomStatus[code] = nil
             }
+        }
+    }
+    
+    private static func isStatusAction(_ action: RoomAction) -> Bool {
+        switch action {
+        case .endGame, .reopen: return true
+        default: return false
         }
     }
     
