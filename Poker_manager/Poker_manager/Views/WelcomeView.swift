@@ -1,13 +1,20 @@
 import SwiftUI
 
 struct WelcomeView: View {
+    @AppStorage("hasSeenOnboarding") private var hasSeenOnboarding = false
     @State private var isActive = false
     @State private var size = 0.8
     @State private var opacity = 0.0
     
     var body: some View {
         if isActive {
-            LandingView()
+            if hasSeenOnboarding {
+                LandingView()
+                    .transition(.opacity)
+            } else {
+                OnboardingView(hasSeenOnboarding: $hasSeenOnboarding)
+                    .transition(.opacity)
+            }
         } else {
             splashContent
                 .onAppear {

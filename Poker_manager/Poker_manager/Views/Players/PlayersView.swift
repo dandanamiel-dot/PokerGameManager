@@ -19,7 +19,7 @@ struct PlayersView: View {
         self.currencySymbol = currencySymbol
         let gId = groupId
         _players = Query(
-            filter: #Predicate<Player> { $0.groupId == gId },
+            filter: #Predicate<Player> { $0.groupId == gId && $0.isArchived == false },
             sort: \Player.name
         )
     }
@@ -30,37 +30,18 @@ struct PlayersView: View {
             AppTheme.background.ignoresSafeArea()
             
             VStack(spacing: 0) {
-                // MARK: - Header (matches GameSession style)
-                HStack {
-                    // Left spacer for balance
-                    Color.clear.frame(width: 44, height: 44)
-                    
-                    Spacer()
-                    
-                    Text("Players")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    
-                    Spacer()
-                    
-                    // Right: actions
-                    HStack(spacing: 0) {
-                        Menu {
-                            Button {
-                                showAddPlayer = true
-                            } label: {
-                                Label("Add Player", systemImage: "person.badge.plus")
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                                .foregroundStyle(AppTheme.accent)
-                                .padding()
-                        }
+                ScreenHeader(title: "Players") {
+                    Button {
+                        showAddPlayer = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .frame(width: 44)
+                    .accessibilityLabel("Add Player")
                 }
-                .padding(.horizontal)
-                .padding(.top, 16)
                     
                     // MARK: - Player List
                     if players.isEmpty {
@@ -88,23 +69,7 @@ struct PlayersView: View {
                         ScrollView {
                             LazyVStack(spacing: 8) {
                                 ForEach(players) { player in
-                                    NavigationLink(destination: PlayerDetailView(player: player, currencySymbol: currencySymbol)) {
-                                        playerRow(player)
-                                    }
-                                    .contextMenu {
-                                        Button {
-                                            playerToEdit = player
-                                        } label: {
-                                            Label("Edit Name", systemImage: "pencil")
-                                        }
-                                        
-                                        Button(role: .destructive) {
-                                            playerToDelete = player
-                                            showDeleteConfirmation = true
-                                        } label: {
-                                            Label("Delete Player", systemImage: "trash")
-                                        }
-                                    }
+                                    playerRow(player)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -113,7 +78,7 @@ struct PlayersView: View {
                     }
             } // end VStack
         } // end ZStack
-        .navigationBarHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
         } // end NavigationStack
         .sheet(isPresented: $showAddPlayer) {
             AddPlayerView(groupId: groupId)
@@ -121,16 +86,16 @@ struct PlayersView: View {
         .sheet(item: $playerToEdit) { player in
             EditPlayerSheet(player: player)
         }
-        .alert("Delete Player", isPresented: $showDeleteConfirmation) {
+        .alert("Remove Player", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) { }
-            Button("Delete", role: .destructive) {
+            Button("Remove", role: .destructive) {
                 if let player = playerToDelete {
                     deletePlayer(player)
                 }
             }
         } message: {
             if let player = playerToDelete {
-                Text("Are you sure you want to delete \(player.name)? This action cannot be undone.")
+                Text("\(player.name) will be removed from the list. Results from past games are kept.")
             }
         }
         .alert("Save Error", isPresented: .init(
@@ -145,27 +110,35 @@ struct PlayersView: View {
     
     // MARK: - Player Row
     
+    /// Tapping the row opens the player's details; only the trailing
+    /// ellipsis opens the actions menu.
     private func playerRow(_ player: Player) -> some View {
-        HStack(spacing: 14) {
-            // Avatar
-            Image(systemName: player.avatar)
-                .font(.title2)
-                .foregroundStyle(AppTheme.accent)
-                .frame(width: 44, height: 44)
-                .background(AppTheme.accent.opacity(0.12))
-                .clipShape(Circle())
-            
-            // Name & detail
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.name)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                Text("Joined \(player.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.gray)
+        HStack(spacing: 8) {
+            NavigationLink(destination: PlayerDetailView(player: player, currencySymbol: currencySymbol)) {
+                HStack(spacing: 14) {
+                    // Avatar
+                    Image(systemName: player.avatar)
+                        .font(.title2)
+                        .foregroundStyle(AppTheme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(AppTheme.accent.opacity(0.12))
+                        .clipShape(Circle())
+                    
+                    // Name & detail
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(player.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text("Joined \(player.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            
-            Spacer()
+            .buttonStyle(.plain)
             
             // Per-row 3-dots menu
             Menu {
@@ -179,17 +152,20 @@ struct PlayersView: View {
                     playerToDelete = player
                     showDeleteConfirmation = true
                 } label: {
-                    Label("Delete Player", systemImage: "trash")
+                    Label("Remove Player", systemImage: "person.badge.minus")
                 }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body)
-                    .foregroundStyle(.gray)
-                    .frame(width: 32, height: 32)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .accessibilityLabel("Actions for \(player.name)")
         }
-        .padding(14)
+        .padding(.vertical, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
         .background(AppTheme.cardBackground)
         .cornerRadius(14)
     }
@@ -198,12 +174,12 @@ struct PlayersView: View {
     
     private func deletePlayer(_ player: Player) {
         withAnimation {
-            modelContext.delete(player)
+            player.remove(from: modelContext)
             do {
                 try modelContext.save()
             } catch {
                 print("⚠️ SwiftData save error: \(error)")
-                saveErrorMessage = "Failed to delete player: \(error.localizedDescription)"
+                saveErrorMessage = "Failed to remove player: \(error.localizedDescription)"
             }
             playerToDelete = nil
         }

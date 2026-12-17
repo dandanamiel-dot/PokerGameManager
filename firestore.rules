@@ -120,6 +120,54 @@ service cloud.firestore {
       );
 
       allow delete: if signedIn() && isCreator();
+
+      // -------------------------------------------------------------
+      // Shared history: the group's finished games, one document each
+      // (see SharedGame in the app). Every member reads them and any
+      // member can correct one; deleting is a tombstone (deleted: true)
+      // written as an update. Removing the document itself is for the
+      // member who first shared it or the group's creator.
+      // -------------------------------------------------------------
+      match /games/{gameId} {
+
+        function parentGroup() {
+          return get(/databases/$(database)/documents/groups/$(groupId)).data;
+        }
+
+        function isGroupMember() {
+          return signedIn() && request.auth.uid in parentGroup().memberIds;
+        }
+
+        function validGame(data) {
+          return data.id == gameId
+            && data.groupId == groupId
+            && data.createdBy is string
+            && data.updatedBy == request.auth.uid
+            && data.createdAt is timestamp
+            && data.updatedAt is timestamp
+            && data.deleted is bool
+            && data.players is list && data.players.size() <= 50
+            && data.buyIns is list && data.buyIns.size() <= 1000
+            && data.cashOuts is list && data.cashOuts.size() <= 50
+            && (!('notes' in data) || data.notes == null
+                || (data.notes is string && data.notes.size() <= 2000));
+        }
+
+        allow get, list: if isGroupMember();
+
+        allow create: if isGroupMember()
+          && request.resource.data.createdBy == request.auth.uid
+          && validGame(request.resource.data);
+
+        allow update: if isGroupMember()
+          && request.resource.data.createdBy == resource.data.createdBy
+          && validGame(request.resource.data);
+
+        allow delete: if signedIn() && (
+          resource.data.createdBy == request.auth.uid
+          || parentGroup().createdBy == request.auth.uid
+        );
+      }
     }
   }
 }

@@ -3,20 +3,25 @@ import SwiftData
 
 struct LiveGameTabView: View {
     let groupId: String
+    var currencySymbol: String = "₪"
     
     @Environment(\.modelContext) private var modelContext
     @Query private var allGames: [GameSession]
     @State private var showNewGameSheet = false
-    @State private var showJoinGame = false
+    @State private var showJoin = false
     private let firebaseService = FirebaseService.shared
     @State private var hasActiveRoom: Bool = FirebaseService.shared.activeRoom != nil
     @State private var isHost: Bool = FirebaseService.shared.isHost
     @State private var groupLiveRooms: [GameRoom] = []
     @State private var joiningCode: String?
     @State private var joinError: String?
+    /// The local game on this tab. Kept after it ends, so the host sees the
+    /// finished game and its settlement (as co-admins do) until they close it.
+    @State private var shownGameId: UUID?
     
-    init(groupId: String) {
+    init(groupId: String, currencySymbol: String = "₪") {
         self.groupId = groupId
+        self.currencySymbol = currencySymbol
         let gId = groupId
         _allGames = Query(
             filter: #Predicate<GameSession> { $0.groupId == gId }
@@ -27,16 +32,33 @@ struct LiveGameTabView: View {
         allGames.first { $0.status == .active }
     }
     
+    /// The running game, or the one that just finished here until it's closed.
+    private var displayedGame: GameSession? {
+        if let activeGame { return activeGame }
+        guard let shownGameId else { return nil }
+        return allGames.first { $0.id == shownGameId }
+    }
+    
     var body: some View {
         Group {
-            if let game = activeGame {
-                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true)
+            if let game = displayedGame {
+                GameSessionView(session: game, modelContext: modelContext, isEmbedded: true, currencySymbol: currencySymbol) {
+                    // Close Game: the finished game stays in History. A
+                    // co-admin is also watching the room; leave it too, or
+                    // the finished room's screen shows up behind this one.
+                    if !isHost, let room = firebaseService.activeRoom,
+                       room.roomCode == game.roomCode, !room.isActive {
+                        firebaseService.leaveRoom()
+                    }
+                    withAnimation { shownGameId = nil }
+                }
+                // A new game needs a new view model, not the last game's.
+                // The same game keeps its screen when it ends or re-opens.
+                .id(game.persistentModelID)
             } else if hasActiveRoom && !isHost {
                 // Watching (or co-running) a game hosted on another phone
                 ViewerGameView()
-            } else if showJoinGame {
-            JoinGameView()
-        } else {
+            } else {
             ZStack {
                 AppTheme.background.ignoresSafeArea()
                 
@@ -52,7 +74,7 @@ struct LiveGameTabView: View {
                         .fontWeight(.bold)
                         .foregroundStyle(.white)
                     
-                    Text("Start a new session to track chips,\nbuys-ins, and cash-outs.")
+                    Text("Start a new session to track chips,\nbuy-ins, and cash-outs.")
                         .multilineTextAlignment(.center)
                         .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal)
@@ -74,13 +96,13 @@ struct LiveGameTabView: View {
                     }
                     .padding(.top)
                     
-                    // Join Game Button
+                    // Join with a game (or group) code
                     Button {
-                        showJoinGame = true
+                        showJoin = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "antenna.radiowaves.left.and.right")
-                            Text("Join a Game")
+                            Text(isRealGroup ? "Join with a code" : "Join a Game")
                         }
                         .font(.headline)
                         .foregroundStyle(AppTheme.accent)
@@ -97,7 +119,14 @@ struct LiveGameTabView: View {
                 }
             }
             .sheet(isPresented: $showNewGameSheet) {
-                NewGameSheet(groupId: groupId)
+                NewGameSheet(
+                    groupId: groupId,
+                    currencySymbol: currencySymbol,
+                    defaultBuyIn: firebaseService.activeGroup?.groupId == groupId ? firebaseService.activeGroup?.defaultBuyIn : nil
+                )
+            }
+            .sheet(isPresented: $showJoin) {
+                JoinView()
             }
         }
         }
@@ -115,13 +144,66 @@ struct LiveGameTabView: View {
         .onReceive(firebaseService.$groupLiveRooms) { rooms in
             // Our own hosted game already shows as the game screen
             groupLiveRooms = rooms.filter { $0.hostId != firebaseService.currentUserId }
+            reconnectToReopenedHostedGame(in: rooms)
+        }
+        .onChange(of: activeGame?.id, initial: true) { _, id in
+            if let id { shownGameId = id }
         }
         .onReceive(firebaseService.$activeRoom) { room in
             hasActiveRoom = room != nil
+            followHostedRoom(room)
         }
         .onReceive(firebaseService.$isHost) { hostValue in
             isHost = hostValue
         }
+        .onReceive(firebaseService.$currentUserId) { uid in
+            guard uid != nil else { return }
+            resendPendingRoomStatus()
+        }
+    }
+    
+    /// The host's game screen merges co-admin changes while it's on this tab.
+    /// Once it's gone (the game ended and was closed), the local game keeps
+    /// following its room from here, so a co-admin re-opening the game brings
+    /// it back on the host's phone instead of leaving it ended there.
+    private func followHostedRoom(_ room: GameRoom?) {
+        guard let room, room.hostId == firebaseService.currentUserId,
+              let game = allGames.first(where: { $0.roomCode == room.roomCode }),
+              game.id != displayedGame?.id else { return }
+        GameViewModel(modelContext: modelContext, session: game)
+            .mergeRemote(room, currentUserId: firebaseService.currentUserId)
+    }
+    
+    /// A co-admin re-opened a game this phone hosts, after this app restarted
+    /// (so it isn't connected to that room). Reconnect; followHostedRoom
+    /// then brings the game back on this phone.
+    private func reconnectToReopenedHostedGame(in rooms: [GameRoom]) {
+        guard firebaseService.roomCode == nil, activeGame == nil,
+              let uid = firebaseService.currentUserId,
+              let room = rooms.first(where: { room in
+                  // Not one whose End Game this phone is still sending,
+                  // and not an old room left running by an older version
+                  room.hostId == uid && room.isActive &&
+                  !GameViewModel.roomCodesWithPendingStatus.contains(room.roomCode) &&
+                  Date().timeIntervalSince(room.lastActivity) < FirebaseService.staleRoomAge &&
+                  allGames.contains { $0.roomCode == room.roomCode && $0.status == .completed }
+              }) else { return }
+        firebaseService.joinRoom(code: room.roomCode) { _ in }
+    }
+    
+    /// An End Game or Re-open that was still being sent when the app closed.
+    private func resendPendingRoomStatus() {
+        let pending = GameViewModel.roomCodesWithPendingStatus
+        guard !pending.isEmpty else { return }
+        for game in allGames {
+            guard let code = game.roomCode, pending.contains(code) else { continue }
+            GameViewModel(modelContext: modelContext, session: game).resendPendingRoomStatus()
+        }
+    }
+    
+    /// A real group (not Quick Start), whose live games are listed above.
+    private var isRealGroup: Bool {
+        groupId != "local"
     }
     
     private func liveRoomCard(_ room: GameRoom) -> some View {
@@ -143,7 +225,7 @@ struct LiveGameTabView: View {
                     Text("\(hostName(room))'s game is live")
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("\(room.players.count) players · \(room.currencySymbol ?? "")\(String(format: "%.0f", room.totalPot)) pot")
+                    Text("\(pluralize(room.players.count, "player")) · \(Money.format(room.totalPot, symbol: room.currencySymbol ?? "")) pot")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                 }

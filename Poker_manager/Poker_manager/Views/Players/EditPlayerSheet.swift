@@ -10,53 +10,41 @@ struct EditPlayerSheet: View {
     @State private var playerName: String = ""
     @State private var saveErrorMessage: String?
     
+    private var trimmedName: String {
+        playerName.trimmingCharacters(in: .whitespaces)
+    }
+    
     var body: some View {
-        NavigationView {
-            ZStack {
-                AppTheme.background.ignoresSafeArea()
-                
-                VStack(spacing: 24) {
-                    Text("Edit Player")
-                        .font(.title)
-                        .fontWeight(.bold)
+        VStack(spacing: 24) {
+            GlowCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Player Name")
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .font(.caption)
+                    
+                    TextField("Enter name", text: $playerName)
                         .foregroundStyle(.white)
-                        .padding(.top)
-                    
-                    GlowCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Player Name")
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .font(.caption)
-                            
-                            TextField("Enter name", text: $playerName)
-                                .foregroundStyle(.white)
-                                .font(.title3)
-                                .padding()
-                                .background(Color.black.opacity(0.3))
-                                .cornerRadius(12)
-                        }
+                        .font(.title3)
                         .padding()
-                    }
-                    
-                    Spacer()
-                    
-                    AccentButton(title: "Save Changes") {
-                        saveChanges()
-                    }
-                    .disabled(playerName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .opacity(playerName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
+                        .background(Color.black.opacity(0.3))
+                        .cornerRadius(12)
+                        .submitLabel(.done)
+                        .onSubmit {
+                            if !trimmedName.isEmpty { saveChanges() }
+                        }
                 }
                 .padding()
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white)
-                }
-            }
+            
+            Spacer()
         }
+        .padding()
+        .appSheet(
+            title: "Edit Player",
+            actionTitle: "Save",
+            actionEnabled: !trimmedName.isEmpty,
+            action: saveChanges
+        )
         .onAppear {
             playerName = player.name
         }
@@ -71,7 +59,7 @@ struct EditPlayerSheet: View {
     }
     
     private func saveChanges() {
-        player.name = playerName.trimmingCharacters(in: .whitespaces)
+        player.name = trimmedName
         do {
             try modelContext.save()
         } catch {

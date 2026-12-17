@@ -20,7 +20,17 @@ final class GameSession {
     /// Code of the live room this game is shared in, so the host reconnects
     /// to it after the app restarts.
     var roomCode: String?
-    
+
+    // Shared group history (see GroupHistorySync). Optional so existing
+    // stores migrate without help.
+    /// Id of this game at groups/{groupId}/games/{id}, once it has one.
+    var sharedGameId: String?
+    /// updatedAt of the shared version this copy last matched.
+    var sharedSyncedAt: Date?
+    /// When this copy was changed here without the change reaching the
+    /// group yet (ended, edited). Cleared once the upload lands.
+    var sharedDirtyAt: Date?
+
     @Relationship(deleteRule: .cascade)
     var playerSessions: [PlayerSession] = []
     

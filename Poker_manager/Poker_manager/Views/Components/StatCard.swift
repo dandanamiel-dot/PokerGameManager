@@ -29,6 +29,8 @@ struct StatCard: View {
                 Text(value)
                     .foregroundStyle(AppTheme.textPrimary)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     
                 if let trend = trend {
                     Text(trend)
