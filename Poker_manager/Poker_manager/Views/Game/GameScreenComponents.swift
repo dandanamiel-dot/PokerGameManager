@@ -241,7 +241,7 @@ extension PotTimelinePoint {
             }
         }
 
-        events.sort { $0.time < $1.time }
+        events.sort { ($0.time, $0.id) < ($1.time, $1.id) }
 
         var cumulative: Double = 0
         return events.map { event in
@@ -286,6 +286,16 @@ struct PotTimelineChart: View {
 
     @State private var selectedDate: Date?
     @State private var selectedPointId: String?
+
+    /// At least a minute wide, so buy-ins that share one time (the starting
+    /// buy-ins) don't squeeze the chart into a vertical line.
+    private var xDomain: ClosedRange<Date> {
+        guard let first = points.first?.time, let last = points.last?.time else {
+            let now = Date()
+            return now...now.addingTimeInterval(60)
+        }
+        return first...max(last, first.addingTimeInterval(60))
+    }
 
     private func nearestPoint(to date: Date) -> PotTimelinePoint? {
         points.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
@@ -366,6 +376,7 @@ struct PotTimelineChart: View {
                 }
             }
             .chartXSelection(value: $selectedDate)
+            .chartXScale(domain: xDomain)
             .onChange(of: selectedDate) { _, newDate in
                 if let newDate {
                     selectedPointId = nearestPoint(to: newDate)?.id
@@ -452,7 +463,11 @@ struct GamePlayersList: View {
 
     private var sortedPlayers: [GamePlayerRowData] {
         players.sorted { lhs, rhs in
-            isActive ? lhs.totalBuyIn > rhs.totalBuyIn : lhs.profitLoss > rhs.profitLoss
+            let lhsKey = isActive ? lhs.totalBuyIn : lhs.profitLoss
+            let rhsKey = isActive ? rhs.totalBuyIn : rhs.profitLoss
+            if lhsKey != rhsKey { return lhsKey > rhsKey }
+            // Same on every phone when amounts tie
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
     }
 
