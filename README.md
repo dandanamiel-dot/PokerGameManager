@@ -19,6 +19,10 @@ A beautiful, modern iOS app for managing poker cash games built with SwiftUI.
 - The host can make any viewer an admin (Players & Admins). Admins can run the game from their own phone if the host leaves; only the host can remove admins.
 - The room logic lives in `Poker_manager/Poker_manager/LiveCore/` (plain Foundation, no Firebase).
 
+## Web app
+
+The `web/` folder is a browser version of the app (hosted on Vercel) that shares the same Firebase data, so web and iPhone players join the same groups and play at the same live tables. See [web/README.md](web/README.md).
+
 ## Tests
 
 ```bash
